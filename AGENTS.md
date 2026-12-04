@@ -389,9 +389,12 @@ owning docs: `docs/AI.md`, `docs/NETWORK.md`, `docs/DATA.md`, `docs/COMPUTE.md`,
     the deploy with the same message up front when the just-shipped binary cannot load (the
     preflight), so the mismatch surfaces in the step log, not the guest's journal.
   - `target/release/freehold-agent-tools` (static, above)
+  - `target/release/freehold-mcp-sheets` (static — the MCP capability plane's
+    sheets service; deploy-cp ships it beside agent-tools) —
+    `CGO_ENABLED=0 go build -C control-plane -o target/release/freehold-mcp-sheets ./api/cmd/freehold-mcp-sheets`
   This is the same set `freehold build`/`freehold teardown`/`freehold install`
   resolve as siblings of the running binary — a box doing world bring-up needs all
-  five present.
+  six present (`just build` compiles the whole set).
 - No formatter/linter config beyond rustfmt + clippy defaults.
 - Open verification legs and acceptance for in-flight work are tracked in the domain doc
   that owns the work (`docs/FREEHOLD.md` for grants-on-the-fly); tick them as work lands.
