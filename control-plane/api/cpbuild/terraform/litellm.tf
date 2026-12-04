@@ -81,6 +81,8 @@ resource "kubernetes_manifest" "litellm_deploy" {
               { name = "DATABASE_URL", value = "postgresql://llmproxy:$(POSTGRES_PASSWORD)@postgres.litellm:5432/litellm" },
               { name = "STORE_MODEL_IN_DB", value = "True" },
               { name = "LITELLM_MASTER_KEY", valueFrom = { secretKeyRef = { name = "litellm-keys", key = "master-key" } } },
+              { name = "LITELLM_LOGCONFIG", value = "debug-requests" },
+              { name = "LITELLM_LOG", value = "DEBUG" },
             ]
             readinessProbe = {
               httpGet             = { path = "/health/liveliness", port = 4000 }
