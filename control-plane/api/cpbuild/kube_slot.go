@@ -88,15 +88,15 @@ func kubeSlotManifest(ns, quota string) ([]byte, error) {
 				"name": ns,
 				"labels": map[string]string{
 					"app.kubernetes.io/managed-by": "freehold",
-					// A slot's full-namespace Role reaches Secrets (the MCP
-					// services') and can schedule pods — without an enforce
-					// label, PRIVILEGED pods mean root on the node. Enforce
-					// baseline on every slot carve: privileged pods,
-					// hostProcess, and hostPorts are all rejected (the
-					// node-root paths), while hostNetwork (the MCP service's
-					// LAN reach) stays available; a pod inside still runs
-					// non-root with dropped capabilities by its own
-					// securityContext.
+				// A slot's full-namespace Role reaches Secrets (the MCP
+				// services') and can schedule pods — without an enforce
+				// label, PRIVILEGED pods mean root on the node. Enforce
+				// baseline on every slot carve: privileged pods, hostProcess,
+				// hostPorts, AND hostNetwork are all rejected (the
+				// node-root/LAN paths — PSA's Host Namespaces control); a
+				// pod inside still runs non-root with dropped capabilities
+				// by its own securityContext, and reaches the CP/LAN through
+				// its Service and the pod network.
 					"pod-security.kubernetes.io/enforce": "baseline",
 				},
 			},

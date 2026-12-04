@@ -202,7 +202,16 @@ func (s *server) callTool(name string, args json.RawMessage) (string, bool) {
 		if len(a.Data) == 0 {
 			return "append_rows: data is required (a 2-D array of rows)", true
 		}
-		out, err = s.putValues("POST", a.Range, a.Data)
+		rng := a.Range
+		if rng == "" {
+			// "range (optional) picks the tab" — no tab named = the first one.
+			first, err := s.firstTab()
+			if err != nil {
+				return "append_rows: " + err.Error(), true
+			}
+			rng = first
+		}
+		out, err = s.putValues("POST", rng, a.Data)
 	default:
 		return "unknown tool: " + name, true
 	}
@@ -247,6 +256,29 @@ func (s *server) sheetsCall(method, path string, body interface{}) ([]byte, erro
 	return out, nil
 }
 
+// firstTab returns the pinned spreadsheet's first tab's title — the used-range
+// default range for get_cells.
+func (s *server) firstTab() (string, error) {
+	out, err := s.sheetsCall(http.MethodGet, "?fields=sheets.properties.title", nil)
+	if err != nil {
+		return "", err
+	}
+	var meta struct {
+		Sheets []struct {
+			Properties struct {
+				Title string `json:"title"`
+			} `json:"properties"`
+		} `json:"sheets"`
+	}
+	if err := json.Unmarshal(out, &meta); err != nil {
+		return "", err
+	}
+	if len(meta.Sheets) == 0 || meta.Sheets[0].Properties.Title == "" {
+		return "", fmt.Errorf("spreadsheet has no tabs")
+	}
+	return meta.Sheets[0].Properties.Title, nil
+}
+
 func (s *server) getInfo() (string, error) {
 	out, err := s.sheetsCall(http.MethodGet, "?fields=properties.title,sheets.properties", nil)
 	if err != nil {
@@ -274,7 +306,14 @@ func (s *server) getInfo() (string, error) {
 
 func (s *server) getCells(rng string) (string, error) {
 	if rng == "" {
-		rng = "A1:Z1000"
+		// A bare tab name makes the Sheets API return that tab's whole used
+		// range — the promised default — instead of a hardcoded window that
+		// silently truncates past its bounds.
+		first, err := s.firstTab()
+		if err != nil {
+			return "", err
+		}
+		rng = first
 	}
 	escaped := urlPathEscape(rng)
 	if escaped == "" {

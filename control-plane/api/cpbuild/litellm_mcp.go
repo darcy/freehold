@@ -733,15 +733,25 @@ func (s *Spec) provisionMCP(args agent.ProvisionMCPArgs, callerIsOperator bool, 
 			return "", fmt.Errorf("provision_mcp %s: service_port is required for a slotted capability (the MCP service's port)", name)
 		}
 		// A distinct port per capability keeps the derived URLs unambiguous
-		// (a second capability claiming the same port would collide on the
-		// Service/URL shape).
+		// (the port is part of the Service URL — a second capability claiming
+		// it would collide on the Service/URL shape).
 		for other, orec := range store.MCPCapabilityRecords() {
 			if other != name && orec.Namespace != "" && orec.ServicePort == args.ServicePort {
-				return "", fmt.Errorf("provision_mcp %s: service_port %d is already %s's (the service pods are hostNetwork — the port space is the node's, shared across capabilities)", name, args.ServicePort, other)
+				return "", fmt.Errorf("provision_mcp %s: service_port %d is already %s's (the port rides the derived Service URL — a collision would make the two capabilities' URLs ambiguous)", name, args.ServicePort, other)
 			}
 		}
 		if strings.TrimSpace(args.SecretRef) == "" {
 			return "", fmt.Errorf("provision_mcp %s: secret_ref is required for a slotted capability — the broker token's secret name in the slot runner's package (the service MUST answer only its broker; the CP generates + seals the token, credential-blind)", name)
+		}
+		// The secret name is SHARED state: the runner package (kube-api-<ns>)
+		// keys the sealed token by secret_ref, and the rendered broker Secret
+		// is named by it — a second capability claiming the same ref in the
+		// same namespace would overwrite the first's token (package) or flap
+		// the rendered Secret per map order (manifest) and 401 silently.
+		for other, orec := range store.MCPCapabilityRecords() {
+			if other != name && orec.Namespace == ns && orec.SecretRef == strings.TrimSpace(args.SecretRef) {
+				return "", fmt.Errorf("provision_mcp %s: secret_ref %q is already %s's in namespace %s — a shared ref would cross-wire the broker tokens", name, args.SecretRef, other, ns)
+			}
 		}
 		if _, ok := store.GetRunner("kube-api-" + ns); !ok {
 			return "", fmt.Errorf("provision_mcp %s: no kube-api-%s slot door — carve the mcp slot first (Compute applies the slot manifest through kube-api-root, then provision the door)", name, ns)

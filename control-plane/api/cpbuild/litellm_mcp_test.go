@@ -872,6 +872,31 @@ func TestProvisionMCPSlotted(t *testing.T) {
 	_ = report
 }
 
+// TestProvisionMCPRefusesSharedSecretRef: two slotted capabilities in the same
+// namespace may not claim one secret_ref — the runner package keys the sealed
+// broker token by it (the second provision overwrites the first's) and the
+// rendered broker Secret is named by it (map order decides whose apply lands),
+// so a shared ref cross-wires the tokens and 401s silently.
+func TestProvisionMCPRefusesSharedSecretRef(t *testing.T) {
+	spec, reg, _, store := provisionFixture(t)
+	seedAgents(t, store, reg, "Helper")
+	if _, err := spec.provisionMCP(agent.ProvisionMCPArgs{
+		Name: "sheet-a-ro", Namespace: "mcp", ServicePort: 8000,
+		Tools: []string{"read_thing"}, GrantTo: []string{"Helper"},
+		Scope: "spreadsheet:abc:readonly", SecretRef: "shared-token",
+	}, false, reg, store); err != nil {
+		t.Fatalf("first provision: %v", err)
+	}
+	_, err := spec.provisionMCP(agent.ProvisionMCPArgs{
+		Name: "sheet-b-ro", Namespace: "mcp", ServicePort: 8001,
+		Tools: []string{"read_thing"}, GrantTo: []string{"Helper"},
+		Scope: "spreadsheet:def:readonly", SecretRef: "shared-token",
+	}, false, reg, store)
+	if err == nil || !strings.Contains(err.Error(), "secret_ref") {
+		t.Fatalf("a second capability claiming the same secret_ref in the same namespace must be refused, got %v", err)
+	}
+}
+
 // TestProvisionMCPExternal: an external capability states its URL and
 // carries no freehold credential (secret_ref refused).
 func TestProvisionMCPExternal(t *testing.T) {

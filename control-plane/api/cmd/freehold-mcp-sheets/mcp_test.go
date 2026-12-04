@@ -183,6 +183,41 @@ func TestUpdateCellsEndToEnd(t *testing.T) {
 	_ = g
 }
 
+// TestGetCellsDefaultsToUsedRange: get_cells with no range reads the FIRST
+// TAB's used range (a bare tab name in the Sheets API) — not a hardcoded
+// A1:Z1000 window that silently truncates past its bounds.
+func TestGetCellsDefaultsToUsedRange(t *testing.T) {
+	s, g := newServer(t, map[string]string{
+		"FREEHOLD_BROKER_TOKEN":   "tok-1",
+		"FREEHOLD_SPREADSHEET_ID": "sheet123",
+		"GOOGLE_SA_JSON":          "",
+	})
+	code, body := postMCP(t, s, `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"get_cells","arguments":{}}}`, "tok-1")
+	if code != 200 || !strings.Contains(body, `"isError":false`) {
+		t.Fatalf("get_cells = %d %s", code, body)
+	}
+	if len(g.sheetsGet) == 0 || !strings.HasSuffix(g.sheetsGet[len(g.sheetsGet)-1], "/values/Sheet1") {
+		t.Fatalf("the default range must be the first tab's used range (bare tab name), got %v", g.sheetsGet)
+	}
+}
+
+// TestAppendRowsDefaultsToFirstTab: append_rows with no range appends to the
+// first tab — the schema marks range optional and the description says so.
+func TestAppendRowsDefaultsToFirstTab(t *testing.T) {
+	s, g := newServer(t, map[string]string{
+		"FREEHOLD_BROKER_TOKEN":   "tok-1",
+		"FREEHOLD_SPREADSHEET_ID": "sheet123",
+		"GOOGLE_SA_JSON":          "",
+	})
+	code, body := postMCP(t, s, `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"append_rows","arguments":{"data":[["x","y"]]}}}`, "tok-1")
+	if code != 200 || !strings.Contains(body, `"isError":false`) {
+		t.Fatalf("append_rows = %d %s", code, body)
+	}
+	if len(g.sheetsGet) == 0 || !strings.Contains(g.sheetsGet[len(g.sheetsGet)-1], "/values/Sheet1:append") {
+		t.Fatalf("the default append target must be the first tab, got %v", g.sheetsGet)
+	}
+}
+
 func TestNoSAConfiguredFailsClean(t *testing.T) {
 	s, _ := newServer(t, map[string]string{
 		"FREEHOLD_SPREADSHEET_ID": "sheet123",
