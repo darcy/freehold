@@ -4,9 +4,12 @@
 # (runner-injected env, never argv/tfvars). Model REGISTRATION is not here —
 # stageLitellmAliases registers the alias set on the gateway straight from the
 # CP's litellm store (provider choice + key), so no provider key ever rides
-# terraform. The deployment's hostAliases pin api.fireworks.ai for the
-# fireworks egress path (the freehold default provider); other providers
-# resolve normally and the pin is inert for them.
+# terraform. The image is the version the live worlds pin (an out-of-band
+# kubectl-set pin once owned this field and blocked every apply with a
+# field-manager conflict — force_conflicts hands ownership back to terraform
+# without touching the running gateway). The deployment's hostAliases pin
+# api.fireworks.ai for the fireworks egress path (the freehold default
+# provider); other providers resolve normally and the pin is inert for them.
 
 resource "kubernetes_manifest" "litellm_config" {
   depends_on = [kubernetes_manifest.litellm_namespace]
@@ -45,6 +48,9 @@ resource "kubernetes_manifest" "litellm_secret" {
 
 resource "kubernetes_manifest" "litellm_deploy" {
   depends_on = [kubernetes_manifest.litellm_secret, kubernetes_manifest.postgres_deploy, kubernetes_manifest.litellm_config]
+  field_manager {
+    force_conflicts = true
+  }
   manifest = {
     apiVersion = "apps/v1"
     kind       = "Deployment"
@@ -61,7 +67,7 @@ resource "kubernetes_manifest" "litellm_deploy" {
           }]
           containers = [{
             name  = "litellm"
-            image = "docker.litellm.ai/berriai/litellm:main-stable"
+            image = "ghcr.io/berriai/litellm-database:v1.108.13"
             args  = ["--config", "/app/config.yaml", "--port", "4000"]
             ports = [{ containerPort = 4000 }]
             volumeMounts = [{
