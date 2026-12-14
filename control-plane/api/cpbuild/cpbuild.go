@@ -3154,8 +3154,23 @@ func BuildCreateAgentFn(spec *Spec) agent.CreateAgentFn {
 		if kerr != nil {
 			return "", fmt.Errorf("create-agent %q: %w", name, kerr)
 		}
+		// The agent's MCP-only gateway key (mcptool-<pod>): the bridge's
+		// LiteLLM /mcp upstream key. Ensured (read or minted) + seeded into the
+		// SAME <pod>-litellm-key Secret's `mcpkey` entry — the pod mounts it as a
+		// FILE, because the harness env-clears before spawning the bridge (so an
+		// env key never reaches it). Empty on a world without litellm.
+		mcpURL := ""
+		mcpToken := ""
 		if key != "" {
-			if err := spec.run(agent.AgentLiteLLMKeyScript(spec.K3sVmid, name, key), 60); err != nil {
+			mt, merr := spec.ensureAgentMCPToolKey(name)
+			if merr != nil {
+				return "", fmt.Errorf("create-agent %q: %w", name, merr)
+			}
+			mcpToken = mt
+			if mcpToken != "" {
+				mcpURL = strings.TrimSuffix(spec.LitellmBaseURL, "/v1") + "/mcp"
+			}
+			if err := spec.run(agent.AgentLiteLLMKeyScript(spec.K3sVmid, name, key, mcpToken), 60); err != nil {
 				return "", fmt.Errorf("%s litellm key secret: %w", name, err)
 			}
 		}
@@ -3167,7 +3182,7 @@ func BuildCreateAgentFn(spec *Spec) agent.CreateAgentFn {
 			return "", fmt.Errorf("create-agent %q: org-wide runners: %w", name, err)
 		}
 		if name == spec.CpaName {
-			manifest = agent.CPAManifestScript(spec.K3sVmid, spec.RelayWS, agents.CPASystemPrompt(spec.RepoURL, spec.operatorTZ()), name, spec.LitellmBaseURL, "", spec.SelfURL, audience, authTag, spec.operatorTZ(), spec.litellmProviderMaxTokens(), orgWide...)
+			manifest = agent.CPAManifestScript(spec.K3sVmid, spec.RelayWS, agents.CPASystemPrompt(spec.RepoURL, spec.operatorTZ()), name, spec.LitellmBaseURL, "", spec.SelfURL, audience, authTag, spec.operatorTZ(), mcpURL, spec.litellmProviderMaxTokens(), orgWide...)
 		} else {
 			// A reserved department name selects that department's embedded
 			// prompt; any other name renders the custom template (agents.SystemPrompt).
@@ -3196,7 +3211,7 @@ func BuildCreateAgentFn(spec *Spec) agent.CreateAgentFn {
 					runner = append(runner, c)
 				}
 			}
-			manifest = agent.AgentManifestScript(spec.K3sVmid, spec.RelayWS, agents.SystemPrompt(name, purpose, spec.RepoURL, spec.operatorTZ()), spec.LitellmBaseURL, model, name, agent.KeySecretFor(name), spec.SelfURL, audience, "allowlist", spec.respondAllowlist(name), authTag, spec.operatorTZ(), spec.litellmProviderMaxTokens(), runner...)
+			manifest = agent.AgentManifestScript(spec.K3sVmid, spec.RelayWS, agents.SystemPrompt(name, purpose, spec.RepoURL, spec.operatorTZ()), spec.LitellmBaseURL, model, name, agent.KeySecretFor(name), spec.SelfURL, audience, "allowlist", spec.respondAllowlist(name), authTag, spec.operatorTZ(), mcpURL, spec.litellmProviderMaxTokens(), runner...)
 		}
 		if err := spec.run(manifest, 420); err != nil {
 			return "", fmt.Errorf("%s pod apply: %w", name, err)

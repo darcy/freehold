@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -599,5 +600,137 @@ func TestFreeholdToolSchemasMatchServer(t *testing.T) {
 				t.Fatalf("tool %s: server ToolList advertises %q — the bridge schema does not (drift)", name, k)
 			}
 		}
+	}
+}
+
+// TestMCPPayloadJSONAndSSE: the gateway answers JSON or SSE; both parse to the
+// JSON-RPC envelope, and a notification's empty 202 yields nil.
+func TestMCPPayloadJSONAndSSE(t *testing.T) {
+	if j, err := mcpPayload([]byte(`{"jsonrpc":"2.0","id":1,"result":{}}`)); err != nil || string(j) != `{"jsonrpc":"2.0","id":1,"result":{}}` {
+		t.Fatalf("json: %v %s", err, j)
+	}
+	if s, err := mcpPayload([]byte("event: message\ndata: {\"a\":1}\n\n")); err != nil || string(s) != `{"a":1}` {
+		t.Fatalf("sse: %v %s", err, s)
+	}
+	if b, err := mcpPayload(nil); err != nil || b != nil {
+		t.Fatalf("empty: %v %v", err, b)
+	}
+}
+
+// TestLitellmUpstreamSessionListCall drives the upstream client against a fake
+// gateway: initialize establishes the session (id echoed on later calls),
+// tools/list (SSE) caches the names, tools/call forwards the request verbatim.
+func TestLitellmUpstreamSessionListCall(t *testing.T) {
+	var sessions []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		switch req.Method {
+		case "initialize":
+			w.Header().Set("Mcp-Session-Id", "sess-42")
+			io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"serverInfo":{"name":"litellm"}}}`)
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
+		case "tools/list":
+			sessions = append(sessions, r.Header.Get("Mcp-Session-Id"))
+			w.Header().Set("Content-Type", "text/event-stream")
+			io.WriteString(w, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"sheet_a_ro-get_info\"},{\"name\":\"sheet_a_ro-get_cells\"}]}}\n\n")
+		case "tools/call":
+			sessions = append(sessions, r.Header.Get("Mcp-Session-Id"))
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprintf(w, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"real\"}]}}\n\n", req.ID)
+		}
+	}))
+	defer ts.Close()
+
+	c := newLitellmMCPClient(ts.URL, "sk-mcp")
+	tools, err := c.listTools()
+	if err != nil || len(tools) != 2 {
+		t.Fatalf("listTools: %v %v", err, tools)
+	}
+	if !c.has("sheet_a_ro-get_info") || c.has("nope") {
+		t.Fatal("the tool cache is wrong")
+	}
+	raw := []byte(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"sheet_a_ro-get_info","arguments":{}}}`)
+	resp, err := c.call(raw)
+	if err != nil || !strings.Contains(string(resp), `"id":7`) || !strings.Contains(string(resp), "real") {
+		t.Fatalf("call: %v %s", err, resp)
+	}
+	for _, s := range sessions {
+		if s != "sess-42" {
+			t.Fatalf("session not reused: %q", s)
+		}
+	}
+}
+
+// TestBridgeMergesUpstreamAndRoutes: the bridge lists the gateway's tools
+// alongside its local ones (a name collision drops the upstream copy — local
+// wins), and a gateway tool call routes to LiteLLM, not buzz-dev-mcp.
+func TestBridgeMergesUpstreamAndRoutes(t *testing.T) {
+	devBin := buildFakeDev(t)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		switch req.Method {
+		case "initialize":
+			w.Header().Set("Mcp-Session-Id", "s1")
+			io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
+		case "tools/list":
+			io.WriteString(w, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"sheet_a_ro-get_info\"},{\"name\":\"buzz_send\"}]}}\n\n")
+		case "tools/call":
+			fmt.Fprintf(w, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"upstream-ok\"}]}}\n\n", req.ID)
+		}
+	}))
+	defer ts.Close()
+
+	b := &mcpBridge{
+		devCmd:   devBin,
+		hc:       ts.Client(),
+		upstream: newLitellmMCPClient(ts.URL, "sk"),
+	}
+	input := `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"sheet_a_ro-get_info","arguments":{}}}
+`
+	var out bytes.Buffer
+	if err := runBridge(strings.NewReader(input), &out, b); err != nil {
+		t.Fatalf("runBridge: %v", err)
+	}
+	lines := nonEmptyLines2(out.String())
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 lines, got %d:\n%s", len(lines), out.String())
+	}
+	list := findJSONByID2(lines, 1)
+	if !strings.Contains(list, "sheet_a_ro-get_info") || !strings.Contains(list, "buzz_send") {
+		t.Fatalf("tools/list not merged: %s", list)
+	}
+	// buzz_send exists both locally (dev) and upstream: local wins, so the
+	// name appears exactly once.
+	if strings.Count(list, `"name":"buzz_send"`) != 1 {
+		t.Fatalf("the upstream collision was not dropped: %s", list)
+	}
+	if call := findJSONByID2(lines, 2); !strings.Contains(call, "upstream-ok") {
+		t.Fatalf("gateway tool not routed upstream: %s", call)
+	}
+}
+
+// TestMergeUpstreamDegrades: a gateway outage leaves tools/list unchanged
+// (local tools keep listing) rather than failing the whole bridge.
+func TestMergeUpstreamDegrades(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "down", http.StatusInternalServerError)
+	}))
+	defer ts.Close()
+	b := &mcpBridge{upstream: newLitellmMCPClient(ts.URL, "sk")}
+	line := []byte(`{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"buzz_send"}]}}`)
+	if got := b.mergeUpstream(line); string(got) != string(line) {
+		t.Fatalf("an outage must degrade unchanged, got %s", got)
 	}
 }

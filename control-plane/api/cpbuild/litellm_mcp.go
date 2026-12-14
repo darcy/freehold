@@ -285,6 +285,27 @@ func (s *Spec) ensureAgentMCPKey(name string, store *state.StateStore) (token, d
 	return token, "", nil
 }
 
+// ensureAgentMCPToolKey returns the agent's MCP-only gateway key for the pod's
+// bridge: the store's token when it is still live, else a fresh mint (a wiped
+// gateway DB — the same heal as ensureAgentMCPKey). The pod seeds it into its
+// <pod>-litellm-key Secret's `mcpkey` entry. A world without litellm returns "".
+func (s *Spec) ensureAgentMCPToolKey(name string) (string, error) {
+	ls, err := s.openLitellmMCPStore()
+	if err != nil || ls == nil {
+		return "", err
+	}
+	pod := agent.PodName(name)
+	if t := ls.env[mcptoolKeyEnvKey(pod)]; t != "" && s.litellmKeyLive(ls.origin, ls.master, t) {
+		return t, nil
+	}
+	store, serr := state.Open(s.consoleStateDir())
+	if serr != nil {
+		return "", fmt.Errorf("open state for MCP key: %w", serr)
+	}
+	token, _, err := s.ensureAgentMCPKey(name, store)
+	return token, err
+}
+
 // renameMCPKeyAlias normalizes the gateway-side key_alias after an agent
 // rename. moveLitellmKeyRecord moves the STORE record (the token follows the
 // agent), but the gateway's copy keeps alias mcptool-<oldpod> — and the

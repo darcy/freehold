@@ -27,7 +27,7 @@ func systemPrompt() string {
 // exact silent-failure shape this package exists to prevent.
 func TestCPAPodManifestBasics(t *testing.T) {
 	sp := systemPrompt()
-	m := CPAManifestScript(105, "wss://relay.test", sp, "waldo", "http://192.168.30.8:31400/v1", "", "", "", "", "", 0)
+	m := CPAManifestScript(105, "wss://relay.test", sp, "waldo", "http://192.168.30.8:31400/v1", "", "", "", "", "", "", 0)
 	for _, want := range []string{
 		"kind: Pod",
 		"kind: ConfigMap",
@@ -142,8 +142,8 @@ func TestCPAPodManifestBasics(t *testing.T) {
 // never apply over each other. Rendered through the production paths: the CPA
 // (CPAManifestScript) and a department (AgentPodManifest).
 func TestAgentPodManifestDistinctNames(t *testing.T) {
-	alice := CPAManifestScript(105, "wss://relay.test", systemPrompt(), "alice", "http://192.168.30.8:31400/v1", "", "", "", "", "", 0)
-	bob := AgentPodManifest("bob", "wss://relay.test", "/p/x.md", "http://gw:31400/v1", "m", "k", "", "", "anyone", "", "", "")
+	alice := CPAManifestScript(105, "wss://relay.test", systemPrompt(), "alice", "http://192.168.30.8:31400/v1", "", "", "", "", "", "", 0)
+	bob := AgentPodManifest("bob", "wss://relay.test", "/p/x.md", "http://gw:31400/v1", "m", "k", "", "", "anyone", "", "", "", "")
 	for _, want := range []string{"name: alice", "alice-identity", "name: bob", "bob-identity"} {
 		if !strings.Contains(alice, want) && !strings.Contains(bob, want) {
 			t.Errorf("neither manifest contains %q", want)
@@ -164,7 +164,7 @@ func TestAgentPodManifestMultiRunner(t *testing.T) {
 		{URL: "http://10.0.0.5:8791", Pubkey: "pkA", Target: "pve-ssh-root", Secret: "pve-ssh-root"},
 		{URL: "http://10.0.0.5:8793", Pubkey: "pkB", Target: "kube-api-caddysa", Secret: "kube-api-caddysa"},
 	}
-	m := AgentPodManifest("network", "wss://relay.test", "/p/x.md", "http://gw:31400/v1", "m", "k", "http://at:8080", "atpk", "allowlist", "op,cpa", "", "", runners...)
+	m := AgentPodManifest("network", "wss://relay.test", "/p/x.md", "http://gw:31400/v1", "m", "k", "http://at:8080", "atpk", "allowlist", "op,cpa", "", "", "", runners...)
 	urls, pubs, targets, secrets := runnerLists(runners)
 	for _, want := range []string{
 		`value: "` + urls + `"`,
@@ -191,31 +191,31 @@ func TestAgentPodManifestMultiRunner(t *testing.T) {
 // "allowlist" whose pubkeys ride the manifest as a plain env value — pubkeys
 // are public, the identity Secret carries only the nsec + agent-owner.
 func TestAgentPodRespondGate(t *testing.T) {
-	dept := AgentPodManifest("network", "wss://relay.test", "/p/x.md", "http://gw:31400/v1", "m", "k", "http://at:8080", "atpk", "allowlist", "op,network,data,compute,ai,cpa", "", "")
+	dept := AgentPodManifest("network", "wss://relay.test", "/p/x.md", "http://gw:31400/v1", "m", "k", "http://at:8080", "atpk", "allowlist", "op,network,data,compute,ai,cpa", "", "", "")
 	if !strings.Contains(dept, `name: BUZZ_ACP_RESPOND_TO, value: "allowlist"`) {
 		t.Errorf("department manifest must run the allowlist gate")
 	}
 	if !strings.Contains(dept, `name: BUZZ_ACP_RESPOND_TO_ALLOWLIST, value: "op,network,data,compute,ai,cpa"`) {
 		t.Errorf("department manifest must carry its respond-to allowlist")
 	}
-	custom := AgentPodManifest("helper", "wss://relay.test", "/p/x.md", "http://gw:31400/v1", "m", "k", "http://at:8080", "atpk", "allowlist", "op,cpa", "", "")
+	custom := AgentPodManifest("helper", "wss://relay.test", "/p/x.md", "http://gw:31400/v1", "m", "k", "http://at:8080", "atpk", "allowlist", "op,cpa", "", "", "")
 	if !strings.Contains(custom, `name: BUZZ_ACP_RESPOND_TO_ALLOWLIST, value: "op,cpa"`) {
 		t.Errorf("custom-agent manifest must carry its asker + CPA allowlist")
 	}
-	cpa := CPAManifestScript(105, "wss://relay.test", systemPrompt(), "waldo", "http://192.168.30.8:31400/v1", "", "", "", "", "", 0)
+	cpa := CPAManifestScript(105, "wss://relay.test", systemPrompt(), "waldo", "http://192.168.30.8:31400/v1", "", "", "", "", "", "", 0)
 	if !strings.Contains(cpa, `name: BUZZ_ACP_RESPOND_TO, value: "anyone"`) {
 		t.Errorf("CPA manifest must run the anyone gate")
 	}
 	// An empty allowlist must omit the env entirely (buzz-acp then wakes for
 	// the owner only — the legacy owner-only behavior).
-	ownerOnly := AgentPodManifest("legacy", "wss://relay.test", "/p/x.md", "http://gw:31400/v1", "m", "k", "", "", "allowlist", "", "", "")
+	ownerOnly := AgentPodManifest("legacy", "wss://relay.test", "/p/x.md", "http://gw:31400/v1", "m", "k", "", "", "allowlist", "", "", "", "")
 	if strings.Contains(ownerOnly, "BUZZ_ACP_RESPOND_TO_ALLOWLIST") {
 		t.Errorf("empty allowlist must omit the allowlist env")
 	}
 }
 
 func TestCPAManifestScriptApplies(t *testing.T) {
-	s := CPAManifestScript(105, "wss://relay.test", systemPrompt(), "waldo", "http://192.168.30.8:31400/v1", "waldo-litellm-key", "", "", "", "", 0)
+	s := CPAManifestScript(105, "wss://relay.test", systemPrompt(), "waldo", "http://192.168.30.8:31400/v1", "waldo-litellm-key", "", "", "", "", "", 0)
 	for _, want := range []string{
 		"pct exec 105",
 		`K="/usr/local/bin/kubectl --kubeconfig /etc/rancher/k3s/k3s.yaml"`,
@@ -243,7 +243,7 @@ func TestCPAManifestScriptApplies(t *testing.T) {
 // pod re-apply AND a rebuilt k3s guest. A uid-keyed PVC dir would orphan the
 // data on exactly the rebuild path this exists to survive.
 func TestAgentPodWorkspaceIsDurableAndNameKeyed(t *testing.T) {
-	m := AgentPodManifest("network", "wss://relay.test", "/p/x.md", "http://gw:31400/v1", "m", "k", "", "", "allowlist", "op", "", "")
+	m := AgentPodManifest("network", "wss://relay.test", "/p/x.md", "http://gw:31400/v1", "m", "k", "", "", "allowlist", "op", "", "", "")
 	for _, want := range []string{
 		"mountPath: " + AgentHomePath,
 		"hostPath: {path: " + AgentWorkspaceDir("network") + ", type: DirectoryOrCreate}",
@@ -254,7 +254,7 @@ func TestAgentPodWorkspaceIsDurableAndNameKeyed(t *testing.T) {
 		}
 	}
 	// Two agents must own DIFFERENT durable dirs (no shared workspace).
-	other := AgentPodManifest("network-two", "wss://relay.test", "/p/x.md", "http://gw:31400/v1", "m", "k", "", "", "allowlist", "op", "", "")
+	other := AgentPodManifest("network-two", "wss://relay.test", "/p/x.md", "http://gw:31400/v1", "m", "k", "", "", "allowlist", "op", "", "", "")
 	if strings.Contains(other, "hostPath: {path: "+AgentWorkspaceDir("network")+",") {
 		t.Errorf("a second agent's manifest reuses the first agent's workspace dir")
 	}
@@ -310,7 +310,7 @@ func TestAgentPodAuthTag(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
-	manifest := AgentPodManifest("network", "wss://relay.test", "/p/x.md", "http://gw:31400/v1", "m", "k", "http://at:8080", "atpk", "allowlist", "op,cpa", tag.JSON(), "")
+	manifest := AgentPodManifest("network", "wss://relay.test", "/p/x.md", "http://gw:31400/v1", "m", "k", "http://at:8080", "atpk", "allowlist", "op,cpa", tag.JSON(), "", "")
 
 	// The tag must parse out of the Pod doc as the four-element array the CLI
 	// expects, and STILL VERIFY for the agent key the pod boots with: that is
@@ -346,7 +346,7 @@ func TestAgentPodAuthTag(t *testing.T) {
 
 	// And the unattested shape: no line at all (rather than an empty one, which
 	// the CLI would report as a malformed tag at the agent's first write).
-	if plain := AgentPodManifest("helper", "wss://relay.test", "/p/x.md", "http://gw:31400/v1", "m", "k", "", "", "allowlist", "op,cpa", "", ""); strings.Contains(plain, "BUZZ_AUTH_TAG") {
+	if plain := AgentPodManifest("helper", "wss://relay.test", "/p/x.md", "http://gw:31400/v1", "m", "k", "", "", "allowlist", "op,cpa", "", "", ""); strings.Contains(plain, "BUZZ_AUTH_TAG") {
 		t.Errorf("an empty attestation must omit the env entirely")
 	}
 }
@@ -404,7 +404,7 @@ func TestCPAManifestCarriesAuthTag(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
-	s := CPAManifestScript(105, "wss://relay.test", systemPrompt(), "waldo", "http://192.168.30.8:31400/v1", "", "http://at:8080", "atpk", tag.JSON(), "", 0)
+	s := CPAManifestScript(105, "wss://relay.test", systemPrompt(), "waldo", "http://192.168.30.8:31400/v1", "", "http://at:8080", "atpk", tag.JSON(), "", "", 0)
 	for _, want := range []string{"BUZZ_AUTH_TAG", tag.Owner, nipoa.EngramConditions} {
 		if !strings.Contains(s, want) {
 			t.Errorf("CPA deploy script missing %q", want)
@@ -452,7 +452,7 @@ func TestCPAManifestCarriesAuthTag(t *testing.T) {
 
 // TestAgentOwnerIsSecretRefed closes the same gap for a department/custom pod.
 func TestAgentOwnerIsSecretRefed(t *testing.T) {
-	m := AgentPodManifest("network", "wss://relay.test", "/p/x.md", "http://gw:31400/v1", "m", "k", "", "", "allowlist", "op", "", "")
+	m := AgentPodManifest("network", "wss://relay.test", "/p/x.md", "http://gw:31400/v1", "m", "k", "", "", "allowlist", "op", "", "", "")
 	if !strings.Contains(m, "secretKeyRef: {name: network-identity, key: owner}") {
 		t.Errorf("agent-owner must come from the identity Secret, not a literal")
 	}
@@ -506,7 +506,7 @@ func TestSanitizePodName(t *testing.T) {
 // in the pod; no setting renders NEITHER — the pod runs UTC, the pre-settings
 // shape.
 func TestAgentPodTimezone(t *testing.T) {
-	tz := AgentPodManifest("bob", "wss://relay.test", "/p/x.md", "http://gw:31400/v1", "m", "k", "", "", "anyone", "", "", "America/Chicago")
+	tz := AgentPodManifest("bob", "wss://relay.test", "/p/x.md", "http://gw:31400/v1", "m", "k", "", "", "anyone", "", "", "America/Chicago", "")
 	env := podEnv(t, tz)
 	if env["TZ"] != "America/Chicago" {
 		t.Errorf("TZ env = %q, want America/Chicago", env["TZ"])
@@ -523,7 +523,7 @@ func TestAgentPodTimezone(t *testing.T) {
 		}
 	}
 
-	utc := AgentPodManifest("bob", "wss://relay.test", "/p/x.md", "http://gw:31400/v1", "m", "k", "", "", "anyone", "", "", "")
+	utc := AgentPodManifest("bob", "wss://relay.test", "/p/x.md", "http://gw:31400/v1", "m", "k", "", "", "anyone", "", "", "", "")
 	if _, ok := podEnv(t, utc)["TZ"]; ok {
 		t.Errorf("no-setting manifest carries a TZ env; pods must run UTC unchanged")
 	}
@@ -539,7 +539,7 @@ func TestAgentPodTimezone(t *testing.T) {
 // (the legacy gateway master, a dead key after a gateway-DB wipe, a revoked
 // key after an aborted remove). A match is a no-op.
 func TestAgentLiteLLMKeyScript(t *testing.T) {
-	s := AgentLiteLLMKeyScript(105, "Waldo", "sk-virtual")
+	s := AgentLiteLLMKeyScript(105, "Waldo", "sk-virtual", "")
 	for _, want := range []string{
 		"waldo-litellm-key",
 		"-o jsonpath='{.data.key}'",
@@ -567,13 +567,62 @@ func TestAgentLiteLLMKeyScript(t *testing.T) {
 // cap (Anthropic's 64000), refusing every agent's first LLM call.
 func TestMaxOutputTokensEnv(t *testing.T) {
 	with := agentPodManifest("waldo", "wss://relay.test", "prompt", "http://lit:4000/v1",
-		"anthropic/claude-sonnet-4-5", "waldo-litellm-key", "", "", "anyone", "", "", "", 64000)
+		"anthropic/claude-sonnet-4-5", "waldo-litellm-key", "", "", "anyone", "", "", "", "", 64000)
 	if !strings.Contains(with, `{name: BUZZ_AGENT_MAX_OUTPUT_TOKENS, value: "64000"}`) {
 		t.Error("the output ceiling did not render as BUZZ_AGENT_MAX_OUTPUT_TOKENS")
 	}
 	without := agentPodManifest("waldo", "wss://relay.test", "prompt", "http://lit:4000/v1",
-		"anthropic/claude-sonnet-4-5", "waldo-litellm-key", "", "", "anyone", "", "", "", 0)
+		"anthropic/claude-sonnet-4-5", "waldo-litellm-key", "", "", "anyone", "", "", "", "", 0)
 	if strings.Contains(without, "BUZZ_AGENT_MAX_OUTPUT_TOKENS") {
 		t.Error("a 0 ceiling must not render the env (the harness default rides)")
+	}
+}
+
+// TestAgentPodManifestMCPUpstream: a wired mcpURL renders the bridge conf's
+// mcp_url + mcp_key= (the key appended from the mounted Secret at boot, never
+// the manifest), the 0600 conf write, and the mcptool-key Secret mount; the
+// no-MCP manifest carries none of it.
+func TestAgentPodManifestMCPUpstream(t *testing.T) {
+	m := AgentPodManifest("ai", "wss://relay.test", "/p/x.md", "http://gw:31400/v1", "m", "k", "http://at:8080", "atpk", "allowlist", "op", "", "", "http://gw:31400/mcp")
+	for _, want := range []string{
+		"mcp_url=http://gw:31400/mcp mcp_key=",
+		"cat /tmp/mcptool-key >> /tmp/freehold-agent-tools.conf",
+		"chmod 600 /tmp/freehold-agent-tools.conf",
+		"{name: mcptool-key, mountPath: /tmp/mcptool-key, readOnly: true, subPath: mcpkey}",
+		"secret: {secretName: k}",
+	} {
+		if !strings.Contains(m, want) {
+			t.Errorf("mcp manifest missing %q", want)
+		}
+	}
+	// The key itself must never ride the manifest (it is appended from the
+	// mounted Secret at boot).
+	if strings.Contains(m, "mcp_key=sk-") {
+		t.Errorf("the MCP key leaked into the manifest")
+	}
+	plain := AgentPodManifest("ai", "wss://relay.test", "/p/x.md", "http://gw:31400/v1", "m", "k", "", "", "allowlist", "op", "", "", "")
+	if strings.Contains(plain, "mcptool-key") || strings.Contains(plain, "mcp_url") {
+		t.Errorf("a no-MCP manifest must not carry the upstream wiring")
+	}
+}
+
+// TestAgentLiteLLMKeyScriptMCPKey: a non-empty MCP key rides the SAME
+// <pod>-litellm-key Secret as `mcpkey`, and the rotation compare checks it too
+// (a stale MCP key is replaced).
+func TestAgentLiteLLMKeyScriptMCPKey(t *testing.T) {
+	s := AgentLiteLLMKeyScript(105, "Waldo", "sk-virtual", "sk-mcp")
+	for _, want := range []string{
+		"--from-literal=mcpkey='sk-mcp'",
+		`jsonpath='{.data.mcpkey}'`,
+		`[ "$curm" != 'sk-mcp' ]`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("MCP key script missing %q\n%s", want, s)
+		}
+	}
+	// An empty MCP key adds nothing (a world without capabilities).
+	plain := AgentLiteLLMKeyScript(105, "Waldo", "sk-virtual", "")
+	if strings.Contains(plain, "mcpkey") {
+		t.Errorf("empty MCP key must not touch the Secret's mcpkey")
 	}
 }
