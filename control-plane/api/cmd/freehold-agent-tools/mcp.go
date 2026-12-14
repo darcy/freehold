@@ -816,16 +816,16 @@ func newLitellmMCPClient(url, key string) *litellmMCPClient {
 }
 
 // post sends one JSON-RPC message and returns the parsed envelope (nil for a
-// notification's empty 202). The body may be JSON or an SSE stream; the
-// gateway's session id rides the response header.
-func (c *litellmMCPClient) post(session string, body any) ([]byte, string, error) {
+// notification's empty 202), the response's session id, and the HTTP status.
+// The body may be JSON or an SSE stream.
+func (c *litellmMCPClient) post(session string, body any) ([]byte, string, int, error) {
 	raw, err := json.Marshal(body)
 	if err != nil {
-		return nil, "", err
+		return nil, "", 0, err
 	}
 	req, err := http.NewRequest(http.MethodPost, c.url, bytes.NewReader(raw))
 	if err != nil {
-		return nil, "", err
+		return nil, "", 0, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.key)
 	req.Header.Set("Content-Type", "application/json")
@@ -835,19 +835,19 @@ func (c *litellmMCPClient) post(session string, body any) ([]byte, string, error
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		return nil, "", err
+		return nil, "", 0, err
 	}
 	defer resp.Body.Close()
 	out, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	sid := resp.Header.Get("Mcp-Session-Id")
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusAccepted {
-		return nil, sid, fmt.Errorf("litellm /mcp HTTP %d: %s", resp.StatusCode, truncN(out, 300))
+		return nil, sid, resp.StatusCode, fmt.Errorf("litellm /mcp HTTP %d: %s", resp.StatusCode, truncN(out, 300))
 	}
 	payload, perr := mcpPayload(out)
 	if perr != nil {
-		return nil, sid, perr
+		return nil, sid, resp.StatusCode, perr
 	}
-	return payload, sid, nil
+	return payload, sid, resp.StatusCode, nil
 }
 
 // mcpPayload extracts the JSON-RPC envelope from a JSON or SSE body (the MCP
@@ -882,7 +882,7 @@ func (c *litellmMCPClient) ensureSession() (string, error) {
 	if c.session != "" {
 		return c.session, nil
 	}
-	_, sid, err := c.post("", map[string]any{
+	_, sid, _, err := c.post("", map[string]any{
 		"jsonrpc": "2.0", "id": 1, "method": "initialize",
 		"params": map[string]any{
 			"protocolVersion": "2025-06-18",
@@ -894,20 +894,47 @@ func (c *litellmMCPClient) ensureSession() (string, error) {
 		return "", err
 	}
 	c.session = sid
-	if _, _, err := c.post(c.session, map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"}); err != nil {
+	if _, _, _, err := c.post(c.session, map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"}); err != nil {
 		c.session = ""
 		return "", err
 	}
 	return c.session, nil
 }
 
-// listTools fetches the gateway's granted tools and caches their names.
-func (c *litellmMCPClient) listTools() ([]map[string]any, error) {
+// resetSession drops a stale session id so the next call re-initializes.
+func (c *litellmMCPClient) resetSession() {
+	c.mu.Lock()
+	c.session = ""
+	c.mu.Unlock()
+}
+
+// send posts a request on the current session; when the gateway rejects the
+// session (a restart or expiry — a 404/400), it clears the id, re-initializes
+// ONCE, and retries, so the bridge self-heals instead of failing every round
+// until the pod is re-applied. A retry's failure is returned as-is (degrade).
+func (c *litellmMCPClient) send(body any) ([]byte, error) {
 	sid, err := c.ensureSession()
 	if err != nil {
 		return nil, err
 	}
-	payload, _, err := c.post(sid, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+	payload, _, status, err := c.post(sid, body)
+	if err == nil {
+		return payload, nil
+	}
+	if status != http.StatusNotFound && status != http.StatusBadRequest {
+		return nil, err
+	}
+	c.resetSession()
+	if sid, err = c.ensureSession(); err != nil {
+		return nil, err
+	}
+	payload, _, _, err = c.post(sid, body)
+	return payload, err
+}
+
+// listTools fetches the gateway's granted tools and caches their names.
+func (c *litellmMCPClient) listTools() ([]map[string]any, error) {
+	payload, err := c.send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
 	if err != nil {
 		return nil, err
 	}
@@ -941,15 +968,7 @@ func (c *litellmMCPClient) has(name string) bool {
 // gateway's JSON-RPC response envelope (id-preserving: the request is sent
 // verbatim).
 func (c *litellmMCPClient) call(raw []byte) ([]byte, error) {
-	sid, err := c.ensureSession()
-	if err != nil {
-		return nil, err
-	}
-	payload, _, err := c.post(sid, json.RawMessage(raw))
-	if err != nil {
-		return nil, err
-	}
-	return payload, nil
+	return c.send(json.RawMessage(raw))
 }
 
 // mcpConf is the bridge's resolved config: the agent-tools endpoint plus the
