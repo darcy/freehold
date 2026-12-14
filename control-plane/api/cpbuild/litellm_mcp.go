@@ -775,7 +775,10 @@ func (s *Spec) provisionMCP(args agent.ProvisionMCPArgs, callerIsOperator bool, 
 			}
 		}
 		if _, ok := store.GetRunner("kube-api-" + ns); !ok {
-			return "", fmt.Errorf("provision_mcp %s: no kube-api-%s slot door — carve the mcp slot first (Compute applies the slot manifest through kube-api-root, then provision the door)", name, ns)
+			// The carve is Compute's audited leg; the error carries the slot
+			// manifest (the same shape the runner flow renders) so the CPA can
+			// hand it to Compute without re-deriving it.
+			return "", kubeCarveMissing(ns, "", fmt.Errorf("provision_mcp %s: no kube-api-%s slot door", name, ns))
 		}
 		rec.URL = fmt.Sprintf("http://%s.%s.svc.cluster.local:%d%s", name, ns, args.ServicePort, urlPath)
 		rec.Namespace = ns
