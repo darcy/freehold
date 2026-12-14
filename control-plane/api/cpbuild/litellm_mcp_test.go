@@ -1314,3 +1314,28 @@ func TestMCPServiceManifest(t *testing.T) {
 		t.Fatalf("an rw scope must not be read-only")
 	}
 }
+
+// TestProvisionMCPMissingSlotRendersManifest: a slotted provision whose kube
+// slot door is missing returns the SLOT MANIFEST to hand Compute (the same
+// carve the runner flow renders), so the CPA never tells Compute to expect a
+// manifest that never arrives.
+func TestProvisionMCPMissingSlotRendersManifest(t *testing.T) {
+	spec, reg, _, store := provisionFixture(t)
+	seedAgents(t, store, reg, "Helper")
+	_, err := spec.provisionMCP(agent.ProvisionMCPArgs{
+		Name: "sheet-ro", Namespace: "mcp2", ServicePort: 8002,
+		Tools: []string{"read_thing"}, GrantTo: []string{"Helper"},
+		Scope: "spreadsheet:abc:readonly", SecretRef: "sheet-ro-token",
+	}, false, reg, store)
+	if err == nil {
+		t.Fatal("a missing slot door must fail the provision")
+	}
+	for _, want := range []string{
+		"kube-api-mcp2", "Namespace", `"mcp2"`,
+		"pod-security.kubernetes.io/enforce", "baseline",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("the missing-slot error must carry the rendered manifest (%q missing):\n%s", want, err)
+		}
+	}
+}

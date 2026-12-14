@@ -30,6 +30,24 @@ the ordering across all of them is `docs/ROADMAP.md`.
     short prompts). Full cards for the four departments would publish the
     appliance's repo prompts and remain an explicit operator decision.
 
+**MCP capabilities**
+*   The console's named-secret form for a capability's own credential (the Google
+    service-account key) is not built: the SA fill is CLI-only
+    (`freehold-console mcp-sa`), and the operator must reach the CP guest to run it.
+*   An operator-provisioned MCP capability cannot be re-provisioned through any
+    operator surface — `provision_mcp` is an agent tool, and it refuses a non-operator
+    caller for an operator-origin record — so re-pinning a slotted capability (a new
+    spreadsheet, a new scope) today is a direct CP-record edit. A fresh capability
+    name, provisioned by the CPA, is the clean path; the operator's own re-provision
+    has no verb.
+*   A slotted service's SA-key rotation does not roll its pod: the Secret updates but
+    the Deployment template is unchanged (only the first fill adds the
+    `GOOGLE_SA_JSON` env), so a rotation needs a manual `rollout restart` on the k3s
+    guest until the build carries a key-checksum annotation.
+*   `freehold-mcp-sheets` is Google Sheets-only; the bridge is generic, but a new MCP
+    service (a different upstream API) is a new server binary — there is no generic
+    "wrap this API as MCP" path yet.
+
 **Migrations and update**
 *   No reverse migrations or downgrade verb.
 *   Unshipped migration scripts look like a converged world (only the report line shows it).

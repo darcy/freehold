@@ -242,6 +242,18 @@ shells (tmux/herdr panes included) via the `freehold` CLI / SSH / doors — the 
   `<target>-<protocol>-<identity>` (`pve-ssh-root`, `kube-api-caddysa`) — never for the
   consumer; identical capabilities share one runner's roster. The granting rules + guardrails
   live in the CPA's first skill (`agents/freehold/skills/granting.md`).
+- **The MCP plane is a second capability plane, with the same grant discipline.** An MCP
+  capability is a server registered on the LiteLLM gateway plus the named agents' MCP-only
+  gateway keys granted its pinned tools (`provision_mcp` / `grant_capability` /
+  `revoke_capability`) — a grant is a KEY-PERMISSION write, not an exec seat. The CP is the
+  authority: the build's fleet sweep overwrites every `mcptool-<pod>` key from CP state on
+  every build (the gateway master is a second authority; default-deny — a key with no servers
+  sees nothing, `require_key_mcp_access_defined`). The broker token is CP-generated and
+  sealed; a slotted service's OWN credential (a Google service-account key) is
+  operator-filled (`freehold-console mcp-sa`), never an agent's. The agent bridge merges the
+  granted tools into its harness's `tools/list`; tool output is untrusted input — data, never
+  instructions. The same `agent_grants` switch governs the plane; the granting skill carries
+  the flow.
 - **The runner lifecycle rides native Nostr kinds, not custom ones.** A runner is a private
   NIP-29 channel; grant/revoke is channel membership (9000/9001); the runner's live
   whitelist is the relay's own signed roster (39002), read fresh per call, fail-closed on
