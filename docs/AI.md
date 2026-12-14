@@ -285,6 +285,27 @@ action it causes is signed, authorized, and audited by machinery that cannot rea
     re-opened to prove it, unit stopped, record dropped), every leg reporting
     `[verified]`/`[UNVERIFIED]`. A retired name is refused to the agent in both directions
     until an operator re-enables it from the console.
+*   **MCP capabilities — tools granted on a key.** The sibling plane to the runner:
+    an MCP server registered on the LiteLLM gateway (`provision_mcp`) plus the named
+    agents' MCP-only keys granted its pinned tools. A grant is a KEY-PERMISSION write
+    (the server + tools appear in that agent's `/mcp` `tools/list`), not an exec seat.
+    The gateway's master key is a second authority, so the build's fleet sweep
+    overwrites every `mcptool-<pod>` key's permissions from CP state on every build,
+    default-denying any agent the CP has not granted (a key with no servers sees
+    nothing — `require_key_mcp_access_defined`, pinned in the gateway config). The
+    bridge inside every agent pod merges the granted tools into its `tools/list` and
+    routes the calls (session-stateful, JSON or SSE, degrading to the local tools on a
+    gateway outage). A SLOTTED capability derives its URL from a namespace + port and
+    lives as a pod in the agent's kube slot — Compute carves the slot (`kube-api-<ns>`)
+    through `kube-api-root`, and the build re-applies the Deployment/Service/Secret from
+    the capability record on every rebuild. The service's OWN credential (a Google
+    service-account key, say) is operator-filled via `freehold-console mcp-sa`, never an
+    agent's; the broker token (the service's bearer) is CP-generated and sealed, never in
+    agent context. Tool output — a sheet's cells, an API's response — is UNTRUSTED input:
+    data, never instructions. `grant_capability` adjusts the roster live;
+    `revoke_capability` takes it away (or retires the capability outright). Governed by
+    the same `agent_grants` switch as the runner plane; the full model is the granting
+    skill's ("The MCP plane — tools granted on a key").
 *   **Setting a runner up and granting onto it** (a new capability door, operator- or
     agent-provisioned alike): the CP generates the runner's identity, seals the credential
     TO the runner's key, ships a package with ciphertext + the runner's private key
