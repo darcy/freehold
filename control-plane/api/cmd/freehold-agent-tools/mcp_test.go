@@ -734,3 +734,41 @@ func TestMergeUpstreamDegrades(t *testing.T) {
 		t.Fatalf("an outage must degrade unchanged, got %s", got)
 	}
 }
+
+// TestLitellmUpstreamRecoversStaleSession: a gateway restart invalidates the
+// cached Mcp-Session-Id; a 404 on a session-bearing request clears the id,
+// re-initializes ONCE, and retries — the bridge self-heals instead of failing
+// every round until the pod is re-applied.
+func TestLitellmUpstreamRecoversStaleSession(t *testing.T) {
+	var inits int
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Method string `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		switch req.Method {
+		case "initialize":
+			inits++
+			w.Header().Set("Mcp-Session-Id", fmt.Sprintf("sess-%d", inits))
+			io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
+		case "tools/list":
+			if r.Header.Get("Mcp-Session-Id") == "sess-1" {
+				http.Error(w, "session expired", http.StatusNotFound)
+				return
+			}
+			io.WriteString(w, `{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"sheet_a_ro-get_info"}]}}`)
+		}
+	}))
+	defer ts.Close()
+
+	c := newLitellmMCPClient(ts.URL, "sk")
+	tools, err := c.listTools()
+	if err != nil || len(tools) != 1 || tools[0]["name"] != "sheet_a_ro-get_info" {
+		t.Fatalf("must recover from a stale session: %v %v", err, tools)
+	}
+	if inits != 2 {
+		t.Fatalf("expected exactly one re-initialize, got %d", inits)
+	}
+}
