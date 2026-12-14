@@ -308,9 +308,9 @@ the runner plane's `provision_runner` / `revoke_runner`, and the same
   an agent-stated URL, which would hand the broker token to a server the agent
   controls. The broker token (the service's bearer) is CP-generated and sealed;
   it never enters your context. The server's OWN credential — a Google
-  service-account key, say — is filled by the OPERATOR through
-  `freehold-console mcp-sa` (or, when built, the console's named-secret form),
-  never by you: `provision_mcp` is credential-blind by design.
+  service-account key, say — is filled by the OPERATOR through the console's MCP
+  tile (or `freehold-console mcp-sa`), never by you: `provision_mcp` is
+  credential-blind by design.
 - **Two shapes, one flow.** SLOTTED (namespace + service_port): the service is
   a pod in an agent's kube slot, whose door (`kube-api-<namespace>`) Compute
   carves FIRST through `kube-api-root` — the same carve the runner plane's kube

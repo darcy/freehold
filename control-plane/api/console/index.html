@@ -74,7 +74,7 @@
 
 <div class="card">
   <b>MCP capabilities</b>
-  <div class="small">Capability servers registered on the gateway (the second grant plane — tools granted on an agent's MCP key). A capability's own credential (a Google service-account key) is sealed here: it never enters an agent's context, and sealing re-applies the service so its pod picks the key up.</div>
+  <div class="small">Capability servers registered on the gateway (the second grant plane — tools granted on an agent's MCP key). A capability's own credential (a Google service-account key) is sealed here: it never enters an agent's context; sealing re-applies the service, and a changed key rolls its pod.</div>
   <table style="margin-top:8px">
     <thead><tr><th>capability</th><th>url</th><th>scope</th><th>grantees</th><th>credential</th></tr></thead>
     <tbody id="mcp-rows"></tbody>

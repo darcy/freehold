@@ -299,9 +299,10 @@ action it causes is signed, authorized, and audited by machinery that cannot rea
     lives as a pod in the agent's kube slot — Compute carves the slot (`kube-api-<ns>`)
     through `kube-api-root`, and the build re-applies the Deployment/Service/Secret from
     the capability record on every rebuild. The service's OWN credential (a Google
-    service-account key, say) is operator-filled via `freehold-console mcp-sa`, never an
-    agent's; the broker token (the service's bearer) is CP-generated and sealed, never in
-    agent context. Tool output — a sheet's cells, an API's response — is UNTRUSTED input:
+    service-account key, say) is operator-filled via the console's MCP tile (or
+    `freehold-console mcp-sa`), never an agent's; the broker token (the service's bearer) is
+    CP-generated and sealed, never in agent context. Tool output — a sheet's cells, an API's
+    response — is UNTRUSTED input:
     data, never instructions. `grant_capability` adjusts the roster live;
     `revoke_capability` takes it away (or retires the capability outright). Governed by
     the same `agent_grants` switch as the runner plane; the full model is the granting

@@ -592,7 +592,8 @@ tools into its own `tools/list` and routes the calls. A SLOTTED capability lives
 agent's kube slot (Compute carves `kube-api-<ns>` through `kube-api-root`; the build
 re-applies the service's Deployment/Service/Secret from the capability record every
 rebuild); the service's own credential (e.g. a Google service-account key) is
-operator-filled (`freehold-console mcp-sa`), and the broker token is CP-sealed.
+operator-filled (the console's MCP tile, or `freehold-console mcp-sa`), and the broker
+token is CP-sealed.
 `grant_capability` / `revoke_capability` adjust the roster. The same `agent_grants`
 switch governs it; the full model is the granting skill.
 

@@ -1307,6 +1307,16 @@ func TestMCPServiceManifest(t *testing.T) {
 			t.Fatalf("manifest missing %q\n%s", want, blob)
 		}
 	}
+	// The credential-checksum annotation fingerprints the SA + broker so a
+	// rotation changes the pod template and rolls the pod (a Secret change
+	// alone would not — env secretKeyRefs are read at pod creation).
+	sum := credentialChecksum("SA-JSON", "broker-tok")
+	if !strings.Contains(blob, `"freehold.fh/credential-checksum":"`+sum+`"`) {
+		t.Fatalf("manifest missing the credential-checksum annotation %q\n%s", sum, blob)
+	}
+	if credentialChecksum("SA-ROTATED", "broker-tok") == sum {
+		t.Fatalf("a changed SA must change the checksum")
+	}
 	// A write scope advertises read-write.
 	rec.Scope = "spreadsheet:abc:rw"
 	raw, _ = mcpServiceManifest(rec, "", "", "ip", "8089")
