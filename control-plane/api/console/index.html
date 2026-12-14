@@ -74,11 +74,24 @@
 
 <div class="card">
   <b>MCP capabilities</b>
-  <div class="small">Capability servers registered on the gateway (the second grant plane — tools granted on an agent's MCP key). A capability's own credential (a Google service-account key) is sealed here: it never enters an agent's context; sealing re-applies the service, and a changed key rolls its pod.</div>
+  <div class="small">Capability servers registered on the gateway (the second grant plane — tools granted on an agent's MCP key). Add a read-only sheet capability below, seal its credential (a Google service-account key — never enters an agent's context), and grant agents to it. A changed key rolls the service pod.</div>
   <table style="margin-top:8px">
-    <thead><tr><th>capability</th><th>url</th><th>scope</th><th>grantees</th><th>credential</th></tr></thead>
+    <thead><tr><th>capability</th><th>url</th><th>scope</th><th>grantees</th><th>credential</th><th></th></tr></thead>
     <tbody id="mcp-rows"></tbody>
   </table>
+  <div class="small" style="margin-top:12px"><b>add a sheet</b> — provision a read-only capability pinned to a spreadsheet and grant it</div>
+  <div class="row" style="margin-top:8px">
+    <input id="mcp-new-name" placeholder="capability name (e.g. mops-sheet-ro)">
+    <input id="mcp-new-sheet" placeholder="spreadsheet id">
+    <input id="mcp-new-grant" placeholder="grant to agent (e.g. ai)">
+  </div>
+  <div class="row" style="margin-top:8px">
+    <input id="mcp-new-scope" placeholder="scope (default spreadsheet:readonly)">
+    <input id="mcp-new-tools" placeholder="tools (default get_info,get_cells)">
+    <button id="mcp-new-provision">provision capability</button>
+  </div>
+  <div class="small" id="mcp-new-out"></div>
+  <div class="small" style="margin-top:12px"><b>seal a capability's credential</b> — a Google service-account JSON key</div>
   <div class="row" style="margin-top:8px">
     <input id="mcp-sa-name" placeholder="capability name (e.g. sheet-a-ro)">
     <button id="mcp-sa-seal">seal credential</button>
@@ -385,7 +398,7 @@ async function loadJobs() {
 // the seal form posts the key to the CP, which seals it and re-applies the
 // service. The key never leaves this page's POST and never comes back.
 async function loadMCP() {
-  const empty = '<tr><td colspan="5" class="muted">no MCP capabilities yet — ask the CPA to provision one</td></tr>';
+  const empty = '<tr><td colspan="6" class="muted">no MCP capabilities yet — add a sheet above</td></tr>';
   try {
     const res = await api("/api/mcp");
     const rows = (res.capabilities || []).map((c) => {
@@ -402,13 +415,61 @@ async function loadMCP() {
         <td>${esc(c.scope) || '<span class="muted">—</span>'}</td>
         <td>${grantees}</td>
         <td>${cred}</td>
+        <td>
+          <div class="row">
+            <button data-mcp-grant="${esc(c.name)}">grant</button>
+            <button class="danger" data-mcp-retire="${esc(c.name)}">retire</button>
+          </div>
+        </td>
       </tr>`;
     }).join("");
     $("#mcp-rows").innerHTML = rows || empty;
+    bindMCPActions();
   } catch (e) {
     $("#mcp-rows").innerHTML = empty; /* not logged in */
   }
 }
+
+function bindMCPActions() {
+  $("#mcp-rows").querySelectorAll("button").forEach((b) => {
+    b.onclick = async () => {
+      try {
+        if (b.dataset.mcpGrant) {
+          const agent = prompt("grant " + b.dataset.mcpGrant + " to which agent? (agent name)");
+          if (!agent) return;
+          const res = await api("/api/mcp-grant", { name: b.dataset.mcpGrant, grant_to: agent });
+          $("#mcp-out").textContent = res.report || "granted";
+          await loadMCP();
+        } else if (b.dataset.mcpRetire) {
+          if (!confirm("retire the capability " + b.dataset.mcpRetire + "? removes its gateway registration and every agent's grant; its service Deployment is yours to remove.")) return;
+          const res = await api("/api/mcp-revoke", { name: b.dataset.mcpRetire });
+          $("#mcp-out").textContent = res.report || "retired";
+          await loadMCP();
+        }
+      } catch (e) { $("#mcp-out").textContent = "error: " + e.message; }
+    };
+  });
+}
+
+$("#mcp-new-provision").onclick = async () => {
+  const name = $("#mcp-new-name").value.trim();
+  const sheet = $("#mcp-new-sheet").value.trim();
+  const grant = $("#mcp-new-grant").value.trim();
+  if (!name || !sheet || !grant) { $("#mcp-new-out").textContent = "name + spreadsheet id + agent are required"; return; }
+  try {
+    const tools = $("#mcp-new-tools").value.split(",").map((s) => s.trim()).filter(Boolean);
+    const res = await api("/api/mcp-provision", {
+      name, spreadsheet_id: sheet, grant_to: grant,
+      scope: $("#mcp-new-scope").value.trim() || undefined,
+      tools: tools.length ? tools : undefined,
+    });
+    $("#mcp-new-out").textContent = res.report || "provisioned";
+    $("#mcp-new-name").value = ""; $("#mcp-new-sheet").value = ""; $("#mcp-new-grant").value = "";
+    $("#mcp-new-scope").value = ""; $("#mcp-new-tools").value = "";
+    await loadMCP();
+  } catch (e) { $("#mcp-new-out").textContent = "error: " + e.message; }
+};
+
 $("#mcp-sa-seal").onclick = async () => {
   const name = $("#mcp-sa-name").value.trim();
   const sa = $("#mcp-sa-json").value.trim();

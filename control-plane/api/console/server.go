@@ -220,6 +220,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.mcpList(w, r)
 	case path == "/api/mcp-sa" && method == http.MethodPost:
 		s.mcpSA(w, r)
+	case path == "/api/mcp-provision" && method == http.MethodPost:
+		s.mcpProvision(w, r)
+	case path == "/api/mcp-grant" && method == http.MethodPost:
+		s.mcpGrant(w, r)
+	case path == "/api/mcp-revoke" && method == http.MethodPost:
+		s.mcpRevoke(w, r)
 	case path == "/api/settings" && method == http.MethodGet:
 		s.settingsGet(w, r)
 	case path == "/api/settings" && method == http.MethodPost:

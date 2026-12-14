@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"freehold/contract/crypto"
+	"freehold/control-plane/api/agent"
+	"freehold/control-plane/api/agenttools"
 	"freehold/control-plane/api/cpbuild"
 	"freehold/control-plane/state"
 	cert "freehold/platform/services/certificates/letsencrypt"
@@ -167,6 +169,199 @@ func (s *Server) mcpSA(w http.ResponseWriter, r *http.Request) {
 		} else {
 			report = "sealed"
 		}
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "report": report})
+}
+
+// splitAgents parses a comma-separated agent-name list (blank entries dropped).
+func splitAgents(s string) []string {
+	out := []string{}
+	for _, p := range strings.Split(s, ",") {
+		if t := strings.TrimSpace(p); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// mcpProvision provisions (or re-provisions) an MCP capability from the console
+// — the operator's "add a sheet": a slotted read-only capability pinned to a
+// spreadsheet and granted to an agent. It auto-allocates the service port and
+// defaults the secret ref + scope + tools, then stands the service up.
+func (s *Server) mcpProvision(w http.ResponseWriter, r *http.Request) {
+	if _, err := s.requireAdmin(r); err != nil {
+		writeErr(w, statusFor(err), err.Error())
+		return
+	}
+	if err := checkOrigin(r, s.PublicOrigin, s.WorldDomain); err != nil {
+		writeErr(w, http.StatusForbidden, err.Error())
+		return
+	}
+	if s.Builder == nil {
+		writeErr(w, http.StatusServiceUnavailable, "the console has no build engine bound — provision from the CPA or a build box")
+		return
+	}
+	reg, err := agenttools.OpenRegistry(filepath.Join(s.AgentToolsDir, "registry.json"))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "open agent registry: "+err.Error())
+		return
+	}
+	var req struct {
+		Name          string   `json:"name"`
+		SpreadsheetID string   `json:"spreadsheet_id"`
+		Scope         string   `json:"scope"`
+		Tools         []string `json:"tools"`
+		GrantTo       string   `json:"grant_to"`
+		Namespace     string   `json:"namespace"`
+		ServicePort   int      `json:"service_port"`
+		SecretRef     string   `json:"secret_ref"`
+		Transport     string   `json:"transport"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad body: "+err.Error())
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		writeErr(w, http.StatusBadRequest, "name is required")
+		return
+	}
+	grantTo := splitAgents(req.GrantTo)
+	if len(grantTo) == 0 {
+		writeErr(w, http.StatusBadRequest, "grant_to is required (which agent does this capability belong to?)")
+		return
+	}
+	ns := strings.TrimSpace(req.Namespace)
+	if ns == "" {
+		ns = "mcp"
+	}
+	port := req.ServicePort
+	if port == 0 {
+		port = s.capabilityPortAbove(s.Builder)
+	}
+	secretRef := strings.TrimSpace(req.SecretRef)
+	if secretRef == "" {
+		secretRef = name + "-token"
+	}
+	transport := strings.TrimSpace(req.Transport)
+	if transport == "" {
+		transport = "http"
+	}
+	scope := strings.TrimSpace(req.Scope)
+	if scope == "" {
+		scope = "spreadsheet:readonly"
+	}
+	tools := req.Tools
+	if len(tools) == 0 {
+		tools = []string{"get_info", "get_cells"}
+	}
+	fn := cpbuild.BuildProvisionMCP(s.Builder, reg)
+	report, err := fn(agent.ProvisionMCPArgs{
+		Name: name, Namespace: ns, ServicePort: port, Transport: transport,
+		Scope: scope, SpreadsheetID: strings.TrimSpace(req.SpreadsheetID),
+		Tools: tools, GrantTo: grantTo, SecretRef: secretRef,
+	}, true)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// Stand the service up: the record + gateway registration landed above; the
+	// Deployment/Service are stageMCPServices' leg (it would otherwise wait for
+	// the next build).
+	if fresh, serr := state.Open(s.stateDir()); serr == nil {
+		if rpt, rerr := cpbuild.ReapplyMCPServices(s.Builder, fresh); rerr != nil {
+			report += "\nservice re-apply failed: " + rerr.Error()
+		} else if rpt != "" {
+			report += "\n" + rpt
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "report": report})
+}
+
+// mcpGrant adds or removes agents on an existing MCP capability (grant_to /
+// revoke_from) — a live key-permission rewrite, no pod re-apply.
+func (s *Server) mcpGrant(w http.ResponseWriter, r *http.Request) {
+	if _, err := s.requireAdmin(r); err != nil {
+		writeErr(w, statusFor(err), err.Error())
+		return
+	}
+	if err := checkOrigin(r, s.PublicOrigin, s.WorldDomain); err != nil {
+		writeErr(w, http.StatusForbidden, err.Error())
+		return
+	}
+	if s.Builder == nil {
+		writeErr(w, http.StatusServiceUnavailable, "the console has no build engine bound")
+		return
+	}
+	reg, err := agenttools.OpenRegistry(filepath.Join(s.AgentToolsDir, "registry.json"))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "open agent registry: "+err.Error())
+		return
+	}
+	var req struct {
+		Name       string `json:"name"`
+		GrantTo    string `json:"grant_to"`
+		RevokeFrom string `json:"revoke_from"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad body: "+err.Error())
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		writeErr(w, http.StatusBadRequest, "name is required")
+		return
+	}
+	fn := cpbuild.BuildGrantCapability(s.Builder, reg)
+	report, err := fn(agent.CapabilityGrantArgs{
+		Name: name, GrantTo: splitAgents(req.GrantTo), RevokeFrom: splitAgents(req.RevokeFrom),
+	}, true)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "report": report})
+}
+
+// mcpRevoke retires an MCP capability (revoke_from empty) or removes named
+// grantees — the console's take-away. A runner-plane name delegates to
+// revoke_runner's audited path unchanged.
+func (s *Server) mcpRevoke(w http.ResponseWriter, r *http.Request) {
+	if _, err := s.requireAdmin(r); err != nil {
+		writeErr(w, statusFor(err), err.Error())
+		return
+	}
+	if err := checkOrigin(r, s.PublicOrigin, s.WorldDomain); err != nil {
+		writeErr(w, http.StatusForbidden, err.Error())
+		return
+	}
+	if s.Builder == nil {
+		writeErr(w, http.StatusServiceUnavailable, "the console has no build engine bound")
+		return
+	}
+	reg, err := agenttools.OpenRegistry(filepath.Join(s.AgentToolsDir, "registry.json"))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "open agent registry: "+err.Error())
+		return
+	}
+	var req struct {
+		Name       string `json:"name"`
+		RevokeFrom string `json:"revoke_from"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad body: "+err.Error())
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		writeErr(w, http.StatusBadRequest, "name is required")
+		return
+	}
+	fn := cpbuild.BuildRevokeCapability(s.Builder, reg, cpbuild.BuildRevokeRunner(s.Builder, reg))
+	report, err := fn(agent.CapabilityGrantArgs{Name: name, RevokeFrom: splitAgents(req.RevokeFrom)}, true)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "report": report})
 }

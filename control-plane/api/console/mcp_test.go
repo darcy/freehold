@@ -129,3 +129,33 @@ func quote(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }
+
+// TestMCPProvisionGrantGuards: without a build engine the provision / grant /
+// revoke handlers refuse (503) — the operator gets a clear error, not a silent
+// no-op — and splitAgents drops blank entries.
+func TestMCPProvisionGrantGuards(t *testing.T) {
+	srv, _, _ := mcpServer(t) // Builder is nil
+	h := httptest.NewServer(srv)
+	defer h.Close()
+
+	post := func(path, body string) int {
+		res, err := http.Post(h.URL+path, "application/json", bytes.NewReader([]byte(body)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		return res.StatusCode
+	}
+	for _, c := range []struct{ path, body string }{
+		{"/api/mcp-provision", `{"name":"x","spreadsheet_id":"s","grant_to":"ai"}`},
+		{"/api/mcp-grant", `{"name":"x","grant_to":"ai"}`},
+		{"/api/mcp-revoke", `{"name":"x"}`},
+	} {
+		if code := post(c.path, c.body); code != http.StatusServiceUnavailable {
+			t.Fatalf("%s without a builder = %d, want 503", c.path, code)
+		}
+	}
+	if got := splitAgents(" ai , , data "); len(got) != 2 || got[0] != "ai" || got[1] != "data" {
+		t.Fatalf("splitAgents = %v", got)
+	}
+}
