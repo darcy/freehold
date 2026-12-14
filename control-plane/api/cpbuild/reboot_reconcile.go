@@ -69,16 +69,19 @@ type podList struct {
 }
 
 // rebootKilled returns the deduped agent display names whose pod's last
-// container termination matches a reboot casualty: a termination recorded
-// at/after bootEpoch (the k3s guest's current boot time) — clean or not,
-// because the harness exits 0 when its dependencies (relay, model gateway)
-// are still booting — or a wedged ContainerStatusUnknown (non-clean exit
-// with no FinishedAt; "could not be located when the pod was
-// terminated/deleted" — undatable, and dead regardless of when it happened).
-// A clean exit predating bootEpoch was already terminal before the reboot
-// and stays as-is (I5). A container still running (or re-created by the
-// kubelet) is alive; a waiting container falls back to its lastState
-// termination record (the FailedMount wedge a reboot can leave).
+// container termination matches a reboot casualty: a non-clean termination
+// (exit != 0) — whenever it happened, because a deliberate stop DELETES the
+// pod (so a surviving pod with a non-zero exit is never deliberate; and a
+// termination from an EARLIER outage must still count once a later boot moves
+// the epoch past its FinishedAt — the casaq double reboot: pods killed at
+// 02:08 were invisible to every pass after the 08:30 boot, permanent debris
+// the revive silently skipped) — plus a clean termination recorded at/after
+// the k3s guest's boot time, because the harness exits 0 when its
+// dependencies (relay, model gateway) are still booting; plus wedged
+// ContainerStatusUnknown terminations whose FinishedAt the kubelet never
+// records (the CPA's 39h zombie: exit 137, finishedAt null, invisible to the
+// revive). Freehold-managed pods only. Clean exits predating the boot stay
+// terminal (I5).
 func rebootKilled(pods podList, bootEpoch int64) []string {
 	var dead []string
 	seen := map[string]bool{}
@@ -112,7 +115,7 @@ func rebootKilled(pods podList, bootEpoch int64) []string {
 			if term.ExitCode == 0 && term.FinishedAt.Unix() < bootEpoch {
 				continue // pre-boot clean exit stays terminal (I5)
 			}
-			if term.FinishedAt.Unix() >= bootEpoch {
+			if term.ExitCode != 0 || term.FinishedAt.Unix() >= bootEpoch {
 				dead = append(dead, name)
 				seen[name] = true
 			}

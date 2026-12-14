@@ -17,6 +17,7 @@ func TestHostGatewayScriptShape(t *testing.T) {
 		"tcp dport 22 accept",     // ssh stays
 		"ip saddr 10.77.0.0/24 masquerade",
 		"interface=vmbr0",
+		"ufw disable", // ufw's deny-routed default must not override the DNAT
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("script missing %q", want)

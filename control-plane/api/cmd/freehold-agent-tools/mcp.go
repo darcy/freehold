@@ -25,6 +25,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"freehold/contract/crypto"
@@ -64,16 +65,17 @@ func freeholdToolDefs(hasRunner bool, targets []string) []map[string]interface{}
 			}, []string{"name"})},
 		{"name": "manage_agent", "description": "List registered agents, or (remove=<name>) retire one's pod + derived k8s objects and drop its registry row (the durable workspace dir is kept — it is data).",
 			"inputSchema": i(map[string]interface{}{"remove": map[string]interface{}{"type": "string"}}, []string{})},
-		{"name": "create_job", "description": "Schedule a job: at its schedule, the control plane posts prompt as a mention to agent in channel, and agent's in-channel reply is the delivery (the job runs on the named agent — usually you; pass another agent's name to run it there). cron is a standard 5-field expression or an @every/@hourly descriptor; tz the IANA zone (default UTC) — resolve the asker's actual clock before writing either; or pass at (a unix timestamp) INSTEAD of cron/at for a one-shot reminder. owner is the npub of the person who asked (omit for your own job). label is a short human name for it. The prompt is REDACTED from every console viewer who is not the owner — including the operator. Confirm the schedule with the asker before creating.",
+		{"name": "create_job", "description": "Schedule a job. At its schedule the control plane fires prompt as a mention to agent in the world's freehold-scheduled-jobs channel (only that agent wakes), and the agent's reply there is the delivery. channel is the HUMAN channel where the agent's visible update belongs — it cross-posts that update as itself, opening with attribution (the owner's name for a human ask; marked self-initiated for an agent's own job, whose update stays in the jobs channel unless the prompt names another channel). cron is a standard 5-field expression or an @every/@hourly descriptor; tz the IANA zone (default UTC) — resolve the asker's actual clock before writing either; or pass at (a unix timestamp) INSTEAD of cron/at for a one-shot reminder. owner is the asker's npub for a human ask; omit it for your own self-initiated job (owner defaults to your pubkey). thread_root (optional) is the human-channel event id the visible update threads under. label is a short human name for it. The owner + agent are added to the jobs channel. The prompt is REDACTED from every console viewer who is not the owner — including the operator. Confirm the schedule with the asker before creating.",
 			"inputSchema": i(map[string]interface{}{
-				"prompt":  map[string]interface{}{"type": "string"},
-				"cron":    map[string]interface{}{"type": "string"},
-				"at":      map[string]interface{}{"type": "integer"},
-				"tz":      map[string]interface{}{"type": "string"},
-				"channel": map[string]interface{}{"type": "string"},
-				"agent":   map[string]interface{}{"type": "string"},
-				"owner":   map[string]interface{}{"type": "string"},
-				"label":   map[string]interface{}{"type": "string"},
+				"prompt":      map[string]interface{}{"type": "string"},
+				"cron":        map[string]interface{}{"type": "string"},
+				"at":          map[string]interface{}{"type": "integer"},
+				"tz":          map[string]interface{}{"type": "string"},
+				"channel":     map[string]interface{}{"type": "string"},
+				"agent":       map[string]interface{}{"type": "string"},
+				"owner":       map[string]interface{}{"type": "string"},
+				"label":       map[string]interface{}{"type": "string"},
+				"thread_root": map[string]interface{}{"type": "string"},
 			}, []string{"prompt", "channel"})},
 		{"name": "list_jobs", "description": "List scheduled jobs. With owner set, only that npub's jobs (what to show a user who asks about their own); without, all jobs. Returns id, owner, agent, channel, schedule, next run, last run status — and the prompt only on jobs you created or that name you as agent.",
 			"inputSchema": i(map[string]interface{}{"owner": map[string]interface{}{"type": "string"}}, []string{})},
@@ -98,6 +100,30 @@ func freeholdToolDefs(hasRunner bool, targets []string) []map[string]interface{}
 				"no_secret":  map[string]interface{}{"type": "boolean"},
 			}, []string{"name", "kind", "grant_to"})},
 		{"name": "revoke_runner", "description": "Take a capability away — the counterpart of provision_runner. With revoke_from set, those agent NAMES lose their grant on the door while it keeps serving the rest of its roster; with revoke_from empty the WHOLE door is retired (roster cleared, credential erased from the CP, its unit stopped where freehold hosts it, its record dropped). Every leg says whether it was VERIFIED (the roster is re-read from the relay, the unit is asked whether it is still active and its port probed, the sealed package is re-opened). Relay the unverified legs to the operator verbatim rather than claiming a clean teardown: a revoked door that is still running is a known state, never a silent one. The door's audit channel is KEPT read-only. Only doors provision_runner gave are touchable — build-time, cloudflare-api-, and console-provisioned doors stay operator-scoped.",
+			"inputSchema": i(map[string]interface{}{
+				"name":        map[string]interface{}{"type": "string"},
+				"revoke_from": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}},
+			}, []string{"name"})},
+		{"name": "provision_mcp", "description": "Register an MCP capability and grant it (the MCP plane's grant-giving flow, the sibling of provision_runner): an MCP server registered on the LiteLLM gateway + the named agents' MCP keys granted its tools. The tool is CREDENTIAL-BLIND — no secret field exists (the broker token is CP-generated and sealed; the MCP service's own Google SA key never enters this flow). Two shapes: SLOTTED (namespace + service_port — the URL DERIVES as http://<name>.<namespace>.svc.cluster.local:<port>/{/mcp|/sse}; url is REFUSED — an agent-stated endpoint would hand the broker token to a server the agent controls; the mcp slot's door (kube-api-<namespace>) must exist — Compute carves it through kube-api-root) and EXTERNAL (url required; secret_ref refused — an external server carries no freehold-sealed credential). transport: http (streamable, default) | sse. tools (optional) pins the capability's allowed tool subset. scope (optional) documents the bound. The confirmation discipline + granting skill are the same as provision_runner's; the agent_grants kill switch governs this too.",
+			"inputSchema": i(map[string]interface{}{
+				"name":         map[string]interface{}{"type": "string"},
+				"transport":    map[string]interface{}{"type": "string", "enum": []string{"http", "sse"}},
+				"namespace":    map[string]interface{}{"type": "string"},
+				"service_port": map[string]interface{}{"type": "integer"},
+				"url":          map[string]interface{}{"type": "string"},
+				"scope":        map[string]interface{}{"type": "string"},
+				"spreadsheet_id": map[string]interface{}{"type": "string"},
+				"tools":        map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}},
+				"grant_to":     map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}},
+				"secret_ref":   map[string]interface{}{"type": "string"},
+			}, []string{"name", "grant_to"})},
+		{"name": "grant_capability", "description": "Grant agents onto an MCP capability (grant_to adds agent names, revoke_from removes them — one call can do both). Each grant is a KEY-PERMISSION write on the granted agent's MCP key (the capability's server + tools appear in /mcp tools/list for that agent) — not an exec seat. Runner DOORS are refused with routing: a runner's roster grants stay operator-scoped (the console's grant page, grant_agent, or a re-provision's unioned roster). An operator-provisioned MCP capability is not the CPA's to grant. The agent_grants kill switch governs this.",
+			"inputSchema": i(map[string]interface{}{
+				"name":        map[string]interface{}{"type": "string"},
+				"grant_to":    map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}},
+				"revoke_from": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}},
+			}, []string{"name"})},
+		{"name": "revoke_capability", "description": "Take an MCP capability away. With revoke_from set, those agent NAMES lose the capability (their MCP keys are rewritten without it) while the capability keeps serving the rest of its roster; with revoke_from empty the capability is RETIRED: the gateway registration is deleted, every grantee's key re-stamped, the record dropped under a re-enablable guard note (the operator re-enables by provisioning again). The MCP service's DEPLOYMENT is the owner's to remove — a retired capability whose service still runs with its SA key is a known state, never a silent one: relay that verbatim. A RUNNER door delegates to revoke_runner's audited path unchanged. The agent_grants kill switch governs this.",
 			"inputSchema": i(map[string]interface{}{
 				"name":        map[string]interface{}{"type": "string"},
 				"revoke_from": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}},
@@ -187,6 +213,7 @@ func isFreeholdTool(name string) bool {
 	// door_package is the grantee's fetch — advertised to every agent, refused
 	// server-side to anyone off the door's live roster.
 	case "create_agent", "update_agent", "manage_agent", "provision_runner", "revoke_runner",
+		"provision_mcp", "grant_capability", "revoke_capability",
 		"fill_door", "door_package",
 		"expose_app", "unexpose_app",
 		"create_job", "list_jobs", "delete_job", "pause_job":
@@ -473,6 +500,10 @@ type mcpBridge struct {
 	runners  []runnerCoords
 	byTarget map[string]*runnerCoords
 
+	// upstream is the LiteLLM /mcp gateway the agent's MCP-only key grants the
+	// capability tools through; nil = no MCP capabilities wired.
+	upstream *litellmMCPClient
+
 	dev            *exec.Cmd
 	devIn          io.WriteCloser
 	devOut         io.ReadCloser
@@ -577,6 +608,49 @@ func mergeToolsList(line string, hasRunner bool, targets []string) string {
 	return string(out)
 }
 
+// mergeUpstream appends the LiteLLM gateway's granted capability tools to a
+// tools/list reply. Local tool names win on a collision (the bridge's own
+// tools route first); a gateway outage is DEGRADED, not fatal — the local
+// tools still list, and the upstream tools are simply absent this round.
+func (b *mcpBridge) mergeUpstream(line []byte) []byte {
+	if b.upstream == nil {
+		return line
+	}
+	upTools, err := b.upstream.listTools()
+	if err != nil {
+		logBridge("upstream-list-error", err.Error())
+		return line
+	}
+	var env map[string]interface{}
+	if err := json.Unmarshal(line, &env); err != nil {
+		return line
+	}
+	result, ok := env["result"].(map[string]interface{})
+	if !ok {
+		return line
+	}
+	var tools []map[string]interface{}
+	if raw, present := result["tools"]; present {
+		bb, _ := json.Marshal(raw)
+		_ = json.Unmarshal(bb, &tools)
+	}
+	have := map[string]bool{}
+	for _, t := range tools {
+		if n, ok := t["name"].(string); ok {
+			have[n] = true
+		}
+	}
+	for _, t := range upTools {
+		if n, ok := t["name"].(string); ok && n != "" && !have[n] {
+			tools = append(tools, t)
+			have[n] = true
+		}
+	}
+	result["tools"] = tools
+	out, _ := json.Marshal(env)
+	return out
+}
+
 // runBridge is the NDJSON request/response loop, testable via injected fds.
 func runBridge(in io.Reader, out io.Writer, b *mcpBridge) error {
 	sc := bufio.NewScanner(in)
@@ -638,6 +712,19 @@ func runBridge(in io.Reader, out io.Writer, b *mcpBridge) error {
 				writeResp(w, resp)
 				continue
 			}
+			// A gateway capability tool (the agent's MCP-only key grants it)
+			// routes to LiteLLM's /mcp — checked AFTER the local tools, so a
+			// name the bridge owns never leaves. An unknown name still falls
+			// through to buzz-dev-mcp (which fails loudly).
+			if b.upstream != nil && b.upstream.has(call.Name) {
+				resp, err := b.upstream.call(raw)
+				if err != nil {
+					logBridge("upstream-call-error", call.Name, err.Error())
+					resp = rpcErrorWrapper(raw, err)
+				}
+				writeResp(w, resp)
+				continue
+			}
 		}
 		resp, err := b.forwardDev(raw, w)
 		if err != nil {
@@ -645,6 +732,9 @@ func runBridge(in io.Reader, out io.Writer, b *mcpBridge) error {
 			resp = rpcErrorWrapper(raw, err)
 		}
 		if resp != nil {
+			if req.Method == "tools/list" {
+				resp = b.mergeUpstream(resp)
+			}
 			writeResp(w, resp)
 		}
 	}
@@ -700,6 +790,187 @@ func rpcErrorWrapper(raw []byte, err error) []byte {
 	return b
 }
 
+// litellmMCPClient is the bridge's LiteLLM /mcp upstream: the agent's MCP-only
+// gateway key (mcptool-<pod>) grants the capability tools the bridge merges
+// into tools/list and routes tools/call to. The gateway's /mcp is
+// SESSION-STATEFUL (initialize once, keep the Mcp-Session-Id) and answers JSON
+// OR SSE — both parsed here. The tool names are cached from tools/list so a
+// tools/call can route without re-listing.
+type litellmMCPClient struct {
+	url string
+	key string
+	hc  *http.Client
+
+	mu      sync.Mutex
+	session string
+	tools   map[string]bool
+}
+
+func newLitellmMCPClient(url, key string) *litellmMCPClient {
+	return &litellmMCPClient{
+		url:   strings.TrimSuffix(url, "/"),
+		key:   key,
+		hc:    &http.Client{Timeout: 30 * time.Second},
+		tools: map[string]bool{},
+	}
+}
+
+// post sends one JSON-RPC message and returns the parsed envelope (nil for a
+// notification's empty 202), the response's session id, and the HTTP status.
+// The body may be JSON or an SSE stream.
+func (c *litellmMCPClient) post(session string, body any) ([]byte, string, int, error) {
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	req, err := http.NewRequest(http.MethodPost, c.url, bytes.NewReader(raw))
+	if err != nil {
+		return nil, "", 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.key)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	if session != "" {
+		req.Header.Set("Mcp-Session-Id", session)
+	}
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	defer resp.Body.Close()
+	out, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	sid := resp.Header.Get("Mcp-Session-Id")
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusAccepted {
+		return nil, sid, resp.StatusCode, fmt.Errorf("litellm /mcp HTTP %d: %s", resp.StatusCode, truncN(out, 300))
+	}
+	payload, perr := mcpPayload(out)
+	if perr != nil {
+		return nil, sid, resp.StatusCode, perr
+	}
+	return payload, sid, resp.StatusCode, nil
+}
+
+// mcpPayload extracts the JSON-RPC envelope from a JSON or SSE body (the MCP
+// streamable-HTTP transport permits either). An empty body (a notification's
+// 202) yields nil.
+func mcpPayload(body []byte) ([]byte, error) {
+	t := bytes.TrimSpace(body)
+	if len(t) == 0 {
+		return nil, nil
+	}
+	if t[0] == '{' {
+		return t, nil
+	}
+	// SSE: the last `data:` payload is this request's response.
+	var data []byte
+	for _, line := range bytes.Split(t, []byte("\n")) {
+		line = bytes.TrimSpace(line)
+		if d, ok := bytes.CutPrefix(line, []byte("data:")); ok {
+			data = bytes.TrimSpace(d)
+		}
+	}
+	if len(data) == 0 {
+		return nil, fmt.Errorf("no data payload in the SSE body")
+	}
+	return data, nil
+}
+
+// ensureSession initializes the gateway's MCP session once and returns its id.
+func (c *litellmMCPClient) ensureSession() (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.session != "" {
+		return c.session, nil
+	}
+	_, sid, _, err := c.post("", map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "initialize",
+		"params": map[string]any{
+			"protocolVersion": "2025-06-18",
+			"capabilities":    map[string]any{},
+			"clientInfo":      map[string]any{"name": "freehold-bridge", "version": "0"},
+		},
+	})
+	if err != nil {
+		return "", err
+	}
+	c.session = sid
+	if _, _, _, err := c.post(c.session, map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"}); err != nil {
+		c.session = ""
+		return "", err
+	}
+	return c.session, nil
+}
+
+// resetSession drops a stale session id so the next call re-initializes.
+func (c *litellmMCPClient) resetSession() {
+	c.mu.Lock()
+	c.session = ""
+	c.mu.Unlock()
+}
+
+// send posts a request on the current session; when the gateway rejects the
+// session (a restart or expiry — a 404/400), it clears the id, re-initializes
+// ONCE, and retries, so the bridge self-heals instead of failing every round
+// until the pod is re-applied. A retry's failure is returned as-is (degrade).
+func (c *litellmMCPClient) send(body any) ([]byte, error) {
+	sid, err := c.ensureSession()
+	if err != nil {
+		return nil, err
+	}
+	payload, _, status, err := c.post(sid, body)
+	if err == nil {
+		return payload, nil
+	}
+	if status != http.StatusNotFound && status != http.StatusBadRequest {
+		return nil, err
+	}
+	c.resetSession()
+	if sid, err = c.ensureSession(); err != nil {
+		return nil, err
+	}
+	payload, _, _, err = c.post(sid, body)
+	return payload, err
+}
+
+// listTools fetches the gateway's granted tools and caches their names.
+func (c *litellmMCPClient) listTools() ([]map[string]any, error) {
+	payload, err := c.send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+	if err != nil {
+		return nil, err
+	}
+	var env struct {
+		Result struct {
+			Tools []map[string]any `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(payload, &env); err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	c.tools = map[string]bool{}
+	for _, t := range env.Result.Tools {
+		if name, ok := t["name"].(string); ok {
+			c.tools[name] = true
+		}
+	}
+	c.mu.Unlock()
+	return env.Result.Tools, nil
+}
+
+// has reports whether name is one of the cached upstream tools.
+func (c *litellmMCPClient) has(name string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.tools[name]
+}
+
+// call forwards one tools/call request (the raw NDJSON line) and returns the
+// gateway's JSON-RPC response envelope (id-preserving: the request is sent
+// verbatim).
+func (c *litellmMCPClient) call(raw []byte) ([]byte, error) {
+	return c.send(json.RawMessage(raw))
+}
+
 // mcpConf is the bridge's resolved config: the agent-tools endpoint plus the
 // optional capability-runner coords (aligned comma lists — one entry per
 // runner). env vars take precedence; the pod bootstrap's config file is the
@@ -708,6 +979,9 @@ func rpcErrorWrapper(raw []byte, err error) []byte {
 type mcpConf struct {
 	URL, Pubkey string
 	Runners     []runnerCoords
+	// MCPURL + MCPKey wire the LiteLLM /mcp upstream (the agent's MCP-only
+	// gateway key grants the capability tools). Empty = no upstream.
+	MCPURL, MCPKey string
 }
 
 // readMCPConfig resolves the bridge config: env vars first, else the config
@@ -719,6 +993,8 @@ func readMCPConfig() (mcpConf, error) {
 	c := mcpConf{
 		URL:    os.Getenv("FREEHOLD_AGENT_TOOLS_URL"),
 		Pubkey: os.Getenv("FREEHOLD_AGENT_TOOLS_PUBKEY"),
+		MCPURL: os.Getenv("FREEHOLD_MCP_URL"),
+		MCPKey: os.Getenv("FREEHOLD_MCP_KEY"),
 	}
 	if urls := firstNonBlank(os.Getenv("FREEHOLD_RUNNER_URLS"), os.Getenv("FREEHOLD_RUNNER_URL")); urls != "" {
 		c.Runners = parseRunnerLists(
@@ -737,6 +1013,14 @@ func readMCPConfig() (mcpConf, error) {
 		case "pubkey":
 			if c.Pubkey == "" {
 				c.Pubkey = v
+			}
+		case "mcp_url":
+			if c.MCPURL == "" {
+				c.MCPURL = v
+			}
+		case "mcp_key":
+			if c.MCPKey == "" {
+				c.MCPKey = v
 			}
 		case "runner_urls", "runner_url":
 			// Seed (or reset) the runner list with the url column; the other
@@ -923,6 +1207,13 @@ func cmdMCP(args []string) {
 	}
 	if len(b.runners) > 0 {
 		logBridge("mcp: capability runners wired", strings.Join(b.targetNames(), ","))
+	}
+	// The LiteLLM /mcp upstream: the agent's MCP-only key grants the
+	// capability tools (empty until a capability is granted — a valid,
+	// default-deny state). Its absence degrades to local tools only.
+	if conf.MCPURL != "" && conf.MCPKey != "" {
+		b.upstream = newLitellmMCPClient(conf.MCPURL, conf.MCPKey)
+		logBridge("mcp: litellm upstream " + conf.MCPURL)
 	}
 	if err := runBridge(os.Stdin, os.Stdout, b); err != nil {
 		logBridge("runbridge: " + err.Error())

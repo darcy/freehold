@@ -85,8 +85,23 @@ func kubeSlotManifest(ns, quota string) ([]byte, error) {
 		{
 			"apiVersion": "v1", "kind": "Namespace",
 			"metadata": map[string]any{
-				"name":   ns,
-				"labels": map[string]string{"app.kubernetes.io/managed-by": "freehold"},
+				"name": ns,
+				"labels": map[string]string{
+					"app.kubernetes.io/managed-by": "freehold",
+				// A slot's full-namespace Role reaches Secrets (the MCP
+				// services') and can schedule pods — without an enforce
+				// label, the namespace has no PSA floor at all. Enforce
+				// baseline on every slot carve: hostProcess, the shared
+				// host namespaces and host ports (hostNetwork/hostPID/
+				// hostIPC — the Host Namespaces control), and hostPath/
+				// foreign volume types are all rejected. Baseline does NOT
+				// reject privileged pods (a restricted-only control) — the
+				// Role's `*` verbs admit them, so the pods' own
+				// securityContext (non-root, dropped caps) is the
+				// convention, not a PSA guarantee; `restricted` is the
+				// planned hardening (plan.md item 6).
+					"pod-security.kubernetes.io/enforce": "baseline",
+				},
 			},
 		},
 		{

@@ -468,6 +468,19 @@ func (c *Client) ScheduledJobs() ([]JobInfo, error) {
 	return wrapper.Jobs, nil
 }
 
+// ChannelsPrunePreview is the read-only stale-key member-list pull for visible
+// agent channels (the operator's confirmation before a sweep).
+func (c *Client) ChannelsPrunePreview() (json.RawMessage, error) {
+	return c.request(http.MethodGet, "/api/channels/prune", nil)
+}
+
+// ChannelsPruneApply removes every member of a visible agent channel that is
+// neither the current console key, an operator/admin, nor a live registry
+// agent. Operator-only.
+func (c *Client) ChannelsPruneApply() (json.RawMessage, error) {
+	return c.request(http.MethodPost, "/api/channels/prune", nil)
+}
+
 // UnregisterAgent drops an agent's registry row.
 func (c *Client) UnregisterAgent(name string) (json.RawMessage, error) {
 	return c.request(http.MethodDelete, "/api/agents/"+name, nil)

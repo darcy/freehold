@@ -100,20 +100,24 @@ func TestPinK3sBringupTriggers(t *testing.T) {
 }
 
 // TestPinLitellmTf pins the deterministic service definition in litellm.tf: the
-// fireworks egress pin, NodePort 31400, and that the master key / postgres
-// password are VARIABLES (sensitive), never literals. Declarative via
-// kubernetes_manifest (server-side apply, no local-path PVC bound-wait deadlock).
+// fireworks egress pin, NodePort 31400, the PINNED gateway image (a floating
+// tag + an out-of-band kubectl-set pin once owned the image field and blocked
+// every apply with a field-manager conflict), force_conflicts to keep
+// terraform owning the field, and that the master key / postgres password are
+// VARIABLES (sensitive), never literals. Declarative via kubernetes_manifest
+// (server-side apply, no local-path PVC bound-wait deadlock).
 func TestPinLitellmTf(t *testing.T) {
 	s, err := readTf(t, "litellm.tf")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"35.207.52.96",           // fireworks egress pin
-		"nodePort   = 31400",     // litellm NodePort
-		"var.litellm_master_key", // secret as a VARIABLE, never a literal
-		"kubernetes_manifest",    // declarative k8s (SSA)
-		"docker.litellm.ai/berriai/litellm:main-stable",
+		"35.207.52.96",                               // fireworks egress pin
+		"nodePort   = 31400",                         // litellm NodePort
+		"var.litellm_master_key",                     // secret as a VARIABLE, never a literal
+		"kubernetes_manifest",                        // declarative k8s (SSA)
+		"ghcr.io/berriai/litellm-database:v1.108.13", // pinned image, never floating
+		"force_conflicts = true",                     // terraform owns the image field — no kubectl-set squatting
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("litellm.tf missing %q", want)

@@ -89,10 +89,18 @@ type Server struct {
 	// the scheduler). nil = the job tools refuse (not bound).
 	Jobs *JobsStore
 	// ResolveChannel maps a channel name (or passes through an id) to the
-	// h-tag id the fire posts to, signed by the CONSOLE identity — the same
-	// credential that fires the job, so what resolves here is what can post
-	// later. nil = job creation needs a raw channel id.
+	// h-tag id, signed by the CONSOLE identity (the relay owner). nil = job
+	// creation needs a raw channel id.
 	ResolveChannel func(name string) (string, error)
+	// EnsureJobsMember ensures the scheduled-jobs channel exists and adds
+	// pubkey to it (console-signed). Called at job creation for the owner and
+	// the target agent — a member who cannot be pinged there is a silent miss.
+	// nil = membership is not wired (tests).
+	EnsureJobsMember func(pubkey string) error
+	// IsChannelMember reports whether pubkey is on the live roster of the
+	// human channel (the target agent's own identity reads its membership —
+	// no owner-signed write). nil = membership is not wired (tests).
+	IsChannelMember func(channelID, pubkey string) (bool, error)
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -247,6 +255,36 @@ func ToolList() []map[string]interface{} {
 			}, []string{"name"}),
 		},
 		{
+			"name": "provision_mcp", "description": "Register an MCP capability and grant it (the MCP plane's grant-giving flow, the sibling of provision_runner): an MCP server registered on the LiteLLM gateway + the named agents' MCP keys granted its tools. The tool is CREDENTIAL-BLIND — no secret field exists (the broker token is CP-generated and sealed; the MCP service's own Google SA key never enters this flow). Two shapes: SLOTTED (namespace + service_port — the URL DERIVES as http://<name>.<namespace>.svc.cluster.local:<port>/{/mcp|/sse}; url is REFUSED — an agent-stated endpoint would hand the broker token to a server the agent controls; the mcp slot's door (kube-api-<namespace>) must exist — Compute carves it through kube-api-root) and EXTERNAL (url required; secret_ref refused — an external server carries no freehold-sealed credential). transport: http (streamable, default) | sse. tools (optional) pins the capability's allowed tool subset. scope (optional) documents the bound. The confirmation discipline + granting skill are the same as provision_runner's; the agent_grants kill switch governs this too.",
+			"inputSchema": i(map[string]interface{}{
+				"name":           map[string]interface{}{"type": "string"},
+				"transport":      map[string]interface{}{"type": "string", "enum": []string{"http", "sse"}},
+				"namespace":      map[string]interface{}{"type": "string"},
+				"service_port":   map[string]interface{}{"type": "integer"},
+				"url":            map[string]interface{}{"type": "string"},
+				"scope":          map[string]interface{}{"type": "string"},
+				"spreadsheet_id": map[string]interface{}{"type": "string"},
+				"tools":          map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}},
+				"grant_to":       map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}},
+				"secret_ref":     map[string]interface{}{"type": "string"},
+			}, []string{"name", "grant_to"}),
+		},
+		{
+			"name": "grant_capability", "description": "Grant agents onto an MCP capability (grant_to adds agent names, revoke_from removes them — one call can do both). Each grant is a KEY-PERMISSION write on the granted agent's MCP key (the capability's server + tools appear in /mcp tools/list for that agent) — not an exec seat. Runner DOORS are refused with routing: a runner's roster grants stay operator-scoped (the console's grant page, grant_agent, or a re-provision's unioned roster). An operator-provisioned MCP capability is not the CPA's to grant. The agent_grants kill switch governs this.",
+			"inputSchema": i(map[string]interface{}{
+				"name":        map[string]interface{}{"type": "string"},
+				"grant_to":    map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}},
+				"revoke_from": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}},
+			}, []string{"name"}),
+		},
+		{
+			"name": "revoke_capability", "description": "Take an MCP capability away. With revoke_from set, those agent NAMES lose the capability (their MCP keys are rewritten without it) while the capability keeps serving the rest of its roster; with revoke_from empty the capability is RETIRED: the gateway registration is deleted, every grantee's key re-stamped, the record dropped under a re-enablable guard note (the operator re-enables by provisioning again). The MCP service's DEPLOYMENT is the owner's to remove — a retired capability whose service still runs with its SA key is a known state, never a silent one: relay that verbatim. A RUNNER door delegates to revoke_runner's audited path unchanged. The agent_grants kill switch governs this.",
+			"inputSchema": i(map[string]interface{}{
+				"name":        map[string]interface{}{"type": "string"},
+				"revoke_from": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}},
+			}, []string{"name"}),
+		},
+		{
 			"name": "expose_app", "description": "Make a service reachable by the people it serves: a public TLS vhost on the edge (DNS pointed, cert issued, Caddy config applied live), gated by the member login. auth=gate is the STANDING DEFAULT POSTURE — every app is member-gated unless the operator says otherwise for that app; auth=app (the app has its own auth) | none, and visibility=public, are operator-only exceptions, never an agent's default. name is a DNS label — the app's hostname is <name>.<the world's own domain>, the world's subtree derived from YOUR cp host (cp.librem.freehold.technology → librem.freehold.technology; sandbox.freehold.technology → itself — so an app named litellm lands at litellm.librem.freehold.technology or litellm.sandbox.freehold.technology; the member cookie scopes to the same world domain). NEVER compose the hostname from the DNS zone, another world's records, or a guess — derive it from your own world's cp host. SCOPE: exposure is Network's capability — only the network department (or the operator) may call this; other agents are refused, so route the ask through Network in conversation. group is the relay CHANNEL the access rides (name or id; default general — the everyone-channel): the requester must ALREADY be in it — access narrows to groups the requester belongs to and never widens; the gate enforces the channel per request (IsMemberAuth), so removing someone from the channel revokes them within the cache TTL. requester is the pubkey of whoever asked (default: you). target is the service's internal host:port (the edge proxies plain HTTP to it). visibility: family (public DNS + gate — the default) | public (NO gate — operator-only) | lan (no public DNS). The record survives rebuilds; a failed apply is re-ensured by the next build and the report names which legs landed. VERIFY your work with gate_fetch: your own signed request passes the same channel check a member session does (expose validated the requester is in the group — verify as yourself only when requester defaults to you), so a 200 with the app's body proves the exposure serves through the edge; a 403 names the signer out of the group.",
 			"inputSchema": i(map[string]interface{}{
 				"name":       map[string]interface{}{"type": "string"},
@@ -282,16 +320,17 @@ func ToolList() []map[string]interface{} {
 			}, []string{}),
 		},
 		{
-			"name": "create_job", "description": "Schedule a job: at its schedule, the control plane posts prompt as a mention to agent in channel, and agent's in-channel reply is the delivery (the job runs on the named agent — usually you; pass another agent's name to run it there). cron is a standard 5-field expression or an @every/@hourly descriptor; tz the IANA zone (default UTC) — resolve the asker's actual clock before writing either; or pass at (a unix timestamp) INSTEAD of cron/at for a one-shot reminder. owner is the npub of the person who asked (omit for your own job). label is a short human name for it. The prompt is REDACTED from every console viewer who is not the owner — including the operator. Confirm the schedule with the asker before creating.",
+			"name": "create_job", "description": "Schedule a job. At its schedule the control plane fires prompt as a mention to agent in the world's freehold-scheduled-jobs channel (only that agent wakes), and the agent's reply there is the delivery. channel is the HUMAN channel where the agent's visible update belongs — it cross-posts that update as itself, opening with attribution (the owner's name for a human ask; marked self-initiated for an agent's own job, whose update stays in the jobs channel unless the prompt names another channel). cron is a standard 5-field expression or an @every/@hourly descriptor; tz the IANA zone (default UTC) — resolve the asker's actual clock before writing either; or pass at (a unix timestamp) INSTEAD of cron/at for a one-shot reminder. owner is the asker's npub for a human ask; omit it for your own self-initiated job (owner defaults to your pubkey). thread_root (optional) is the human-channel event id the visible update threads under. label is a short human name for it. The owner + agent are added to the jobs channel. The prompt is REDACTED from every console viewer who is not the owner — including the operator. Confirm the schedule with the asker before creating.",
 			"inputSchema": i(map[string]interface{}{
-				"prompt":  map[string]interface{}{"type": "string"},
-				"cron":    map[string]interface{}{"type": "string"},
-				"at":      map[string]interface{}{"type": "integer"},
-				"tz":      map[string]interface{}{"type": "string"},
-				"channel": map[string]interface{}{"type": "string"},
-				"agent":   map[string]interface{}{"type": "string"},
-				"owner":   map[string]interface{}{"type": "string"},
-				"label":   map[string]interface{}{"type": "string"},
+				"prompt":      map[string]interface{}{"type": "string"},
+				"cron":        map[string]interface{}{"type": "string"},
+				"at":          map[string]interface{}{"type": "integer"},
+				"tz":          map[string]interface{}{"type": "string"},
+				"channel":     map[string]interface{}{"type": "string"},
+				"agent":       map[string]interface{}{"type": "string"},
+				"owner":       map[string]interface{}{"type": "string"},
+				"label":       map[string]interface{}{"type": "string"},
+				"thread_root": map[string]interface{}{"type": "string"},
 			}, []string{"prompt", "channel"}),
 		},
 		{
@@ -409,6 +448,28 @@ type revokeRunnerArgs struct {
 	RevokeFrom []string `json:"revoke_from"`
 }
 
+// provisionMCPArgs registers an MCP capability (the MCP plane's
+// grant-giving flow). Credential-blind: no secret field exists.
+type provisionMCPArgs struct {
+	Name          string   `json:"name"`
+	Transport     string   `json:"transport"`
+	Namespace     string   `json:"namespace"`
+	ServicePort   int      `json:"service_port"`
+	URL           string   `json:"url"`
+	Scope         string   `json:"scope"`
+	SpreadsheetID string   `json:"spreadsheet_id"`
+	Tools         []string `json:"tools"`
+	GrantTo       []string `json:"grant_to"`
+	SecretRef     string   `json:"secret_ref"`
+}
+
+// capabilityGrantArgs is grant_capability / revoke_capability's delta.
+type capabilityGrantArgs struct {
+	Name       string   `json:"name"`
+	GrantTo    []string `json:"grant_to"`
+	RevokeFrom []string `json:"revoke_from"`
+}
+
 // fillDoorArgs seals a NON-SECRET credential into a no_secret door: value is
 // the config the agent stated in conversation (an address, a public token) —
 // a secret door is refused by the flow, never judged here.
@@ -456,17 +517,19 @@ type updateAgentArgs struct {
 }
 
 // createJobArgs is create_job's body. Agent defaults to the caller, owner to
-// the caller (a self-scheduled job); the CPA passes the asker's npub as owner
-// and another agent's name when the job runs there.
+// the caller's pubkey (a self-initiated job); the CPA passes the asker's npub
+// as owner and another agent's name when the job runs there. Channel is the
+// HUMAN channel the visible update belongs in; fires land in the jobs channel.
 type createJobArgs struct {
-	Prompt  string `json:"prompt"`
-	Cron    string `json:"cron"`
-	At      uint64 `json:"at"`
-	TZ      string `json:"tz"`
-	Channel string `json:"channel"`
-	Agent   string `json:"agent"`
-	Owner   string `json:"owner"`
-	Label   string `json:"label"`
+	Prompt     string `json:"prompt"`
+	Cron       string `json:"cron"`
+	At         uint64 `json:"at"`
+	TZ         string `json:"tz"`
+	Channel    string `json:"channel"`
+	Agent      string `json:"agent"`
+	Owner      string `json:"owner"`
+	Label      string `json:"label"`
+	ThreadRoot string `json:"thread_root"`
 }
 
 // isChannelID reports whether s already looks like an h-tag channel id (a
@@ -511,15 +574,16 @@ func (s *Server) createJob(a createJobArgs, caller string) (*Job, error) {
 		}
 		resolved, err := s.ResolveChannel(channel)
 		if err != nil {
-			return nil, fmt.Errorf("channel %q: %w (a private channel the console identity cannot see cannot be fired into — use an open channel, or have the channel owner add the console identity)", a.Channel, err)
+			return nil, fmt.Errorf("channel %q: %w (pass the channel id if the name cannot be resolved — the target agent must be able to post its visible update there)", a.Channel, err)
 		}
 		channel = resolved
 	}
 	// The running agent defaults to the caller; an explicit name must exist
 	// (the row routes by the agent's PUBKEY — stable across renames — and
 	// carries the name for display, refreshed per fire).
+	agents := mustAgents(s.Tools)
 	agentName, agentPK := "", caller
-	for _, ai := range mustAgents(s.Tools) {
+	for _, ai := range agents {
 		if ai.Pubkey == caller {
 			agentName = ai.Name
 			break
@@ -527,7 +591,7 @@ func (s *Server) createJob(a createJobArgs, caller string) (*Job, error) {
 	}
 	if a.Agent != "" {
 		agentName, agentPK = "", ""
-		for _, ai := range mustAgents(s.Tools) {
+		for _, ai := range agents {
 			if ai.Name == a.Agent {
 				agentName, agentPK = ai.Name, ai.Pubkey
 				break
@@ -546,9 +610,39 @@ func (s *Server) createJob(a createJobArgs, caller string) (*Job, error) {
 		}
 	}
 	nt := nextRunFor(a.Cron, a.TZ, a.At)
+	// Every job has an owner: the asker's npub when one is passed (a human
+	// ask), else the creating agent's own pubkey (a self-initiated job). The
+	// owner receives the job's failure pings and joins the jobs channel.
 	owner := a.Owner
-	if owner != "" && !isHex64(owner) {
-		return nil, fmt.Errorf("owner must be the asker's 64-hex npub (or omitted for your own job)")
+	if owner == "" {
+		owner = caller
+	}
+	if !isHex64(owner) {
+		return nil, fmt.Errorf("owner must be a 64-hex npub (omit it for your own self-initiated job)")
+	}
+	// The owner + the target agent must hold the jobs channel (fires land
+	// there and the timeout notice pings the owner there). The target agent
+	// must also hold the human channel — it cross-posts its visible update
+	// as itself, so a channel it cannot write is refused at creation.
+	if s.EnsureJobsMember != nil {
+		if err := s.EnsureJobsMember(owner); err != nil {
+			return nil, fmt.Errorf("add owner to #%s: %w", ScheduledJobsChannelName, err)
+		}
+		if err := s.EnsureJobsMember(agentPK); err != nil {
+			return nil, fmt.Errorf("add %s to #%s: %w", agentName, ScheduledJobsChannelName, err)
+		}
+	}
+	if s.IsChannelMember != nil && channel != ScheduledJobsChannelID {
+		// The target agent must ALREADY be on the human channel's live roster
+		// (the owner's create/update flow established the membership). This is
+		// a read, not a write: the CP's key custody must never seat an agent
+		// into a channel its owner did not admit it to. A non-member job still
+		// runs; the agent reports the cross-post failure in its delivery.
+		if member, merr := s.IsChannelMember(channel, agentPK); merr != nil {
+			log.Printf("scheduled jobs: membership check for %s in the visible-update channel failed: %v", agentName, merr)
+		} else if !member {
+			log.Printf("scheduled jobs: %s is not a member of the visible-update channel — the cross-post may fail; the agent reports it", agentName)
+		}
 	}
 	id, err := randomHex(6)
 	if err != nil {
@@ -556,7 +650,8 @@ func (s *Server) createJob(a createJobArgs, caller string) (*Job, error) {
 	}
 	job := &Job{
 		ID: id, Owner: owner, Agent: agentName, AgentPubkey: agentPK, Channel: channel,
-		Cron: a.Cron, At: a.At, TZ: a.TZ, Label: a.Label,
+		ThreadRoot: a.ThreadRoot,
+		Cron:       a.Cron, At: a.At, TZ: a.TZ, Label: a.Label,
 		Prompt: a.Prompt, NextRunAt: nt,
 	}
 	if err := s.Jobs.Create(job); err != nil {
@@ -666,6 +761,17 @@ func (s *Server) requireGranter(caller string) error {
 		return fmt.Errorf("provision_runner/revoke_runner is the CPA's grant surface — route capability asks through %s in conversation (the operator grants via the console)", cpa)
 	}
 	return nil // operator caller (not a registry agent)
+}
+
+// callerIsOperator classifies a verified caller for the flows that guard by
+// grant authority: an OPERATOR (a roster member not in the agent registry)
+// versus the CPA (a registry agent at the grant surface). Fails closed to
+// "not operator" (registry-agent semantics) when no resolver is bound.
+func (s *Server) callerIsOperator(caller string) bool {
+	if s.IsAgent == nil {
+		return false
+	}
+	return !s.IsAgent(caller)
 }
 
 // agentGrantsMode returns the configured agent-grant mode ("confirm" default).
@@ -797,6 +903,69 @@ func (s *Server) dispatch(w http.ResponseWriter, id json.RawMessage, params json
 			return
 		}
 		report, err := s.Tools.RevokeRunner(agent.RetireArgs{Name: a.Name, RevokeFrom: a.RevokeFrom})
+		s.textResult(w, id, err, report)
+	case "provision_mcp":
+		// The MCP plane's grant-giving carve-out: the SAME identity gate +
+		// kill switch as provision_runner (one grant surface, two planes,
+		// one switch — a world where the agent can provision doors but not
+		// MCP capabilities is a half-governed plane).
+		if err := s.requireGranter(caller); err != nil {
+			s.rpcError(w, id, -32003, "unauthorized: "+err.Error())
+			return
+		}
+		if mode := s.agentGrantsMode(); mode == "off" {
+			s.rpcError(w, id, -32003, "unauthorized: agent_grants is off — provision_mcp is disabled (the operator grants via the console)")
+			return
+		}
+		var a provisionMCPArgs
+		if err := json.Unmarshal(call.Arguments, &a); err != nil {
+			s.rpcError(w, id, -32602, "provision_mcp arguments: "+err.Error())
+			return
+		}
+		report, err := s.Tools.ProvisionMCP(agent.ProvisionMCPArgs{
+			Name: a.Name, Transport: a.Transport, Namespace: a.Namespace,
+			ServicePort: a.ServicePort, URL: a.URL, Scope: a.Scope,
+			SpreadsheetID: a.SpreadsheetID,
+			Tools:         a.Tools, GrantTo: a.GrantTo, SecretRef: a.SecretRef,
+		}, s.callerIsOperator(caller))
+		s.textResult(w, id, err, report)
+	case "grant_capability":
+		if err := s.requireGranter(caller); err != nil {
+			s.rpcError(w, id, -32003, "unauthorized: "+err.Error())
+			return
+		}
+		if mode := s.agentGrantsMode(); mode == "off" {
+			s.rpcError(w, id, -32003, "unauthorized: agent_grants is off — grant_capability is disabled (the operator grants via the console)")
+			return
+		}
+		var a capabilityGrantArgs
+		if err := json.Unmarshal(call.Arguments, &a); err != nil {
+			s.rpcError(w, id, -32602, "grant_capability arguments: "+err.Error())
+			return
+		}
+		report, err := s.Tools.GrantCapability(agent.CapabilityGrantArgs{
+			Name: a.Name, GrantTo: a.GrantTo, RevokeFrom: a.RevokeFrom,
+		}, s.callerIsOperator(caller))
+		s.textResult(w, id, err, report)
+	case "revoke_capability":
+		// The take-away twin: the SAME gate + switch (one governed plane,
+		// both directions).
+		if err := s.requireGranter(caller); err != nil {
+			s.rpcError(w, id, -32003, "unauthorized: "+err.Error())
+			return
+		}
+		if mode := s.agentGrantsMode(); mode == "off" {
+			s.rpcError(w, id, -32003, "unauthorized: agent_grants is off — revoke_capability is disabled (the operator revokes via the console)")
+			return
+		}
+		var a capabilityGrantArgs
+		if err := json.Unmarshal(call.Arguments, &a); err != nil {
+			s.rpcError(w, id, -32602, "revoke_capability arguments: "+err.Error())
+			return
+		}
+		report, err := s.Tools.RevokeCapability(agent.CapabilityGrantArgs{
+			Name: a.Name, GrantTo: a.GrantTo, RevokeFrom: a.RevokeFrom,
+		}, s.callerIsOperator(caller))
 		s.textResult(w, id, err, report)
 	case "fill_door":
 		// The seal leg of the grant flow — the SAME identity gate and kill

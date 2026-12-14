@@ -25,6 +25,29 @@ the ordering across all of them is `docs/ROADMAP.md`.
 *   The department check-in hook ("back this up?", "reachable outside?") has no trigger —
     the provision path it hangs on is unbuilt.
 
+**Agent surfaces**
+*   The marketplace publishes a starter showcase only (`freehold` + `product`,
+    short prompts). Full cards for the four departments would publish the
+    appliance's repo prompts and remain an explicit operator decision.
+
+**MCP capabilities**
+*   The console's named-secret form for a capability's own credential (the Google
+    service-account key) is not built: the SA fill is CLI-only
+    (`freehold-console mcp-sa`), and the operator must reach the CP guest to run it.
+*   An operator-provisioned MCP capability cannot be re-provisioned through any
+    operator surface — `provision_mcp` is an agent tool, and it refuses a non-operator
+    caller for an operator-origin record — so re-pinning a slotted capability (a new
+    spreadsheet, a new scope) today is a direct CP-record edit. A fresh capability
+    name, provisioned by the CPA, is the clean path; the operator's own re-provision
+    has no verb.
+*   A slotted service's SA-key rotation does not roll its pod: the Secret updates but
+    the Deployment template is unchanged (only the first fill adds the
+    `GOOGLE_SA_JSON` env), so a rotation needs a manual `rollout restart` on the k3s
+    guest until the build carries a key-checksum annotation.
+*   `freehold-mcp-sheets` is Google Sheets-only; the bridge is generic, but a new MCP
+    service (a different upstream API) is a new server binary — there is no generic
+    "wrap this API as MCP" path yet.
+
 **Migrations and update**
 *   No reverse migrations or downgrade verb.
 *   Unshipped migration scripts look like a converged world (only the report line shows it).
@@ -48,9 +71,17 @@ the ordering across all of them is `docs/ROADMAP.md`.
     (jobs.json is the agent-tools process's own store; the console folds it read-only),
     and a member session reaches exactly one route (`GET /api/jobs`). A member login
     needs the relay reachable — the membership check fails closed when it is not.
-*   Job fire access follows channel visibility: open channels always work; a **private**
-    channel needs its owner to add the console identity, and `create_job` refuses with
-    that remedy when the console identity cannot resolve the channel.
+*   Scheduled-job fires land in the world-level **`freehold-scheduled-jobs`** channel
+    (console-owned, open/joinable, agents + operator + job owners) rather than in visible
+    agent channels; the agent cross-posts its visible update into the job's human channel
+    as itself. The console identity no longer holds seats in visible agent channels, so a
+    rebuilt world's orphaned system keys are swept by the operator-authorized
+    `freehold prune-channels` verb (preview by default, `--apply` to remove; the jobs
+    channel is exempt). `create_job` seats the target agent in the jobs channel and checks
+    the human channel's live roster — it never seats the agent there (the owner's
+    create/update flow establishes that membership). An unresolvable name is refused with a
+    pass-the-id remedy; a non-member target does not fail the job, and the agent reports a
+    cross-post failure in its delivery.
 
 **Verification and CI**
 *   No bot-review injection pre-vet; no single real-relay acceptance run.

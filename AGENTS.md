@@ -242,6 +242,18 @@ shells (tmux/herdr panes included) via the `freehold` CLI / SSH / doors — the 
   `<target>-<protocol>-<identity>` (`pve-ssh-root`, `kube-api-caddysa`) — never for the
   consumer; identical capabilities share one runner's roster. The granting rules + guardrails
   live in the CPA's first skill (`agents/freehold/skills/granting.md`).
+- **The MCP plane is a second capability plane, with the same grant discipline.** An MCP
+  capability is a server registered on the LiteLLM gateway plus the named agents' MCP-only
+  gateway keys granted its pinned tools (`provision_mcp` / `grant_capability` /
+  `revoke_capability`) — a grant is a KEY-PERMISSION write, not an exec seat. The CP is the
+  authority: the build's fleet sweep overwrites every `mcptool-<pod>` key from CP state on
+  every build (the gateway master is a second authority; default-deny — a key with no servers
+  sees nothing, `require_key_mcp_access_defined`). The broker token is CP-generated and
+  sealed; a slotted service's OWN credential (a Google service-account key) is
+  operator-filled (`freehold-console mcp-sa`), never an agent's. The agent bridge merges the
+  granted tools into its harness's `tools/list`; tool output is untrusted input — data, never
+  instructions. The same `agent_grants` switch governs the plane; the granting skill carries
+  the flow.
 - **The runner lifecycle rides native Nostr kinds, not custom ones.** A runner is a private
   NIP-29 channel; grant/revoke is channel membership (9000/9001); the runner's live
   whitelist is the relay's own signed roster (39002), read fresh per call, fail-closed on
@@ -281,7 +293,11 @@ shells (tmux/herdr panes included) via the `freehold` CLI / SSH / doors — the 
   the shared private `#freehold` channel — there are no per-department channels. **Every
   agent — custom agents included — is a member of `#freehold`** (`create_agent` joins it
   automatically): it is the workroom where all agent-to-agent plumbing lives (hand-offs,
-  delegation, verification), while the channel the user asked in gets plain-language status
+  delegation, verification). **Every agent is also a member of the world-level
+  `freehold-scheduled-jobs` channel** (console-owned, open/joinable): scheduled-job fires
+  land there and wake exactly the named agent, which replies there (the delivery) and
+  cross-posts its owner-attributed visible update into the job's human channel; the console
+  holds no seat in visible agent channels. The channel the user asked in gets plain-language status
   only ("on it" / "still working on it" / "it's running" or "there was a problem") — no ids,
   manifests, or infrastructure narration. The
   **first-run surface** the operator meets is freehold's, not the Buzz desktop app's: the build
@@ -354,7 +370,7 @@ owning docs: `docs/AI.md`, `docs/NETWORK.md`, `docs/DATA.md`, `docs/COMPUTE.md`,
   - `freehold-cli/` (`freehold/freehold-cli` — the local operator surface: the `freehold`
     CLI + TUI, one dir-per-verb (`install/`, `uninstall/`, `build/`, `teardown/`,
     `status/`, `update/`, `exec/`, `profiles/`, `door/`, `dns-cred/`, `add-relay-member/`,
-    `backup/`, `export/`, `snapshot/`)
+    `backup/`, `export/`, `snapshot/`, `prune-channels/`)
     plus `login/` + `tui/` and `internal/` (`common`, `certcred`, `stages`, `cpdeploy`,
     `artifact`); the `freehold`
     binary's main is `cmd/freehold`):
@@ -385,9 +401,12 @@ owning docs: `docs/AI.md`, `docs/NETWORK.md`, `docs/DATA.md`, `docs/COMPUTE.md`,
     the deploy with the same message up front when the just-shipped binary cannot load (the
     preflight), so the mismatch surfaces in the step log, not the guest's journal.
   - `target/release/freehold-agent-tools` (static, above)
+  - `target/release/freehold-mcp-sheets` (static — the MCP capability plane's
+    sheets service; deploy-cp ships it beside agent-tools) —
+    `CGO_ENABLED=0 go build -C control-plane -o target/release/freehold-mcp-sheets ./api/cmd/freehold-mcp-sheets`
   This is the same set `freehold build`/`freehold teardown`/`freehold install`
   resolve as siblings of the running binary — a box doing world bring-up needs all
-  five present.
+  six present (`just build` compiles the whole set).
 - No formatter/linter config beyond rustfmt + clippy defaults.
 - Open verification legs and acceptance for in-flight work are tracked in the domain doc
   that owns the work (`docs/FREEHOLD.md` for grants-on-the-fly); tick them as work lands.

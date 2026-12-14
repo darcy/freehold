@@ -6,14 +6,20 @@ import (
 	"time"
 )
 
-// rebootKilled must match exactly the reboot-casualty footprint: a container
-// termination recorded at/after the k3s guest's boot time — clean OR NOT,
-// because the harness exits 0 when the relay/model gateway are still booting
-// (the casaq incident: chef/ai/coach/compute froze Completed 19 seconds after
-// a host reboot) — plus wedged ContainerStatusUnknown terminations whose
-// FinishedAt the kubelet never records (the CPA's 39h zombie: exit 137,
-// finishedAt null, invisible to the revive). Freehold-managed pods only.
-// Clean exits predating the boot stay terminal (I5).
+// rebootKilled must match exactly the reboot-casualty footprint: a non-clean
+// termination (exit != 0) WHENEVER it happened — a deliberate stop deletes the
+// pod, so a surviving pod with a non-zero exit is never deliberate, and a
+// termination from an earlier outage must still count once a later boot moves
+// the epoch past its FinishedAt (the casaq double reboot: pods killed at
+// 02:08 were invisible to every pass after the 08:30 boot — permanent debris
+// the revive silently skipped) — plus a clean termination recorded at/after
+// the k3s guest's boot time, because the harness exits 0 when the
+// relay/model gateway are still booting (the casaq incident:
+// chef/ai/coach/compute froze Completed 19 seconds after a host reboot) —
+// plus wedged ContainerStatusUnknown terminations whose FinishedAt the
+// kubelet never records (the CPA's 39h zombie: exit 137, finishedAt null,
+// invisible to the revive). Freehold-managed pods only. Clean exits
+// predating the boot stay terminal (I5).
 func TestRebootKilled(t *testing.T) {
 	boot := time.Date(2026, 10, 7, 2, 3, 34, 0, time.UTC)
 	after := boot.Add(2 * time.Second).Format(time.RFC3339)
@@ -46,7 +52,7 @@ func TestRebootKilled(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := rebootKilled(pods, boot.Unix())
-	want := []string{"freehold", "coach", "data", "network"}
+	want := []string{"freehold", "coach", "dj", "data", "ai", "network"}
 	if len(got) != len(want) {
 		t.Fatalf("rebootKilled = %v, want %v", got, want)
 	}

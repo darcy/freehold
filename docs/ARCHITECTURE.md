@@ -507,6 +507,13 @@ Operator ──chats via──► Buzz relay (Buzz-operated; host: self-hosted L
     it" / "it's running" or "there was a problem"), never infrastructure
     narration.
 
+*   **Scheduled-job fires live in one world-level channel.** `freehold-scheduled-jobs`
+    is open/joinable, owned by the console identity (the fire signer), and holds every
+    agent, the operator, and every job owner. A fire wakes exactly the named agent; the
+    agent replies there (the delivery) and cross-posts its visible update into the job's
+    human channel as itself. The console holds no seat in visible agent channels, so
+    fire noise never lands where humans read (`docs/AI.md`, "Scheduled jobs").
+
 *   **The first-run surface the operator meets is freehold's, not the Buzz
     desktop app's.** The build publishes the operator's kind:0 profile (the
     display name asked at install, `--display-name`) — the event the app checks
@@ -573,6 +580,21 @@ the `agent_grants` switch
 (`confirm` / `auto` / `off`) and guarded so the agent surface can only take back what the
 agent flow gave. The full model — the trust reasoning, the credential handling, the
 resident-runner mode, the retired-name guard — is in `docs/AI.md` ("Runners and secrets").
+
+The same flow has an **MCP plane**. `provision_mcp` registers an MCP server on the
+LiteLLM gateway and grants the named agents its pinned tools — a grant is a
+KEY-PERMISSION write on the agent's MCP-only gateway key (`mcptool-<pod>`, no model
+access), not an exec seat: the capability's tools appear in that agent's `/mcp`
+`tools/list`. The gateway's master key is a second authority, so the build's fleet sweep
+overwrites every key's permissions from CP state on every build (default-deny — a key
+with no servers sees nothing), and the bridge inside each agent pod merges the granted
+tools into its own `tools/list` and routes the calls. A SLOTTED capability lives in an
+agent's kube slot (Compute carves `kube-api-<ns>` through `kube-api-root`; the build
+re-applies the service's Deployment/Service/Secret from the capability record every
+rebuild); the service's own credential (e.g. a Google service-account key) is
+operator-filled (`freehold-console mcp-sa`), and the broker token is CP-sealed.
+`grant_capability` / `revoke_capability` adjust the roster. The same `agent_grants`
+switch governs it; the full model is the granting skill.
 
 ### `agents/freehold/prompt.md` (the CPA's purpose)
 
@@ -965,7 +987,9 @@ The department-owned architecture and the plans each domain carries:
     #freehold is the workroom where all agent-to-agent plumbing lives, and the
     channel the user asked in gets plain-language status only. Only the
     identity/grant separation is locked.
-*   **LiteLLM** as a k8s Deployment, config via env, state in Postgres.
+*   **LiteLLM** as a k8s Deployment, config via env + the pinned gateway
+    config in `litellm.tf` (the MCP default-deny posture lives there), state in
+    Postgres.
 *   **Storage:** ZFS / LVM-thin now → Ceph on a second box. Layered reliability.
 *   **Buzz relay is headless;** the first-party **console** is the admin/ops
     surface.
