@@ -333,15 +333,18 @@ through the world's own doors:
    agent-tools port directly) — the service needs NO hostNetwork; the slot's
    baseline Pod Security (which rejects host namespaces — live-verified) is
    compatible.
-9. **The end-to-end tools path verified**: a throwaway key granted the
-   capability → `/mcp` initialize (the gateway is SESSION-STATEFUL — the
-   bridge must initialize first + keep the `Mcp-Session-Id`) →
-   `tools/list` returns the capability's PINNED read-only tools
-   (`sheet_a_ro-get_info`/`-get_cells`, `server_outcomes: ok`) →
-   `tools/call get_cells` proxied to the service (broker-authed) and failed
-   EXACTLY as designed ("no service account configured") — every hop except
-   the real Google call verified; that hop needs the operator's SA key + a
-   shared sheet.
+9. **The end-to-end tools path verified — against a real sheet**: a
+   throwaway key granted the capability → `/mcp` initialize (the gateway is
+   SESSION-STATEFUL — the bridge must initialize first + keep the
+   `Mcp-Session-Id`) → `tools/list` returns the capability's PINNED
+   read-only tools (`sheet_a_ro-get_info`/`-get_cells`, `server_outcomes:
+   ok`) → `tools/call` proxied to the service (broker-authed) → the REAL
+   Google Sheets API (a sealed service-account key, the sheet shared with
+   its email) → `get_info` returned the sheet's title + tabs and
+   `get_cells` returned real cell values. The whole chain — record →
+   registration → service pod → Google — is proven end-to-end on librem
+   (SA sealed via `freehold-console mcp-sa`, the record pinned to the real
+   `spreadsheet_id`, the build re-applied the Secret + Deployment).
 10. **Watch the throwaway keys**: a probe key minted then crashed-over stays
     live on the gateway — the fleet sweep sweeps it to the sentinel at the
     next build (self-healing verified).
