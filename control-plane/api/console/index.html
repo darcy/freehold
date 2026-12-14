@@ -73,6 +73,21 @@
 </table>
 
 <div class="card">
+  <b>MCP capabilities</b>
+  <div class="small">Capability servers registered on the gateway (the second grant plane — tools granted on an agent's MCP key). A capability's own credential (a Google service-account key) is sealed here: it never enters an agent's context, and sealing re-applies the service so its pod picks the key up.</div>
+  <table style="margin-top:8px">
+    <thead><tr><th>capability</th><th>url</th><th>scope</th><th>grantees</th><th>credential</th></tr></thead>
+    <tbody id="mcp-rows"></tbody>
+  </table>
+  <div class="row" style="margin-top:8px">
+    <input id="mcp-sa-name" placeholder="capability name (e.g. sheet-a-ro)">
+    <button id="mcp-sa-seal">seal credential</button>
+  </div>
+  <textarea id="mcp-sa-json" placeholder="paste the service-account JSON key — sealed to the CP, never stored in the clear or shown again" style="width:100%;min-height:7rem;margin-top:8px"></textarea>
+  <div class="small" id="mcp-out"></div>
+</div>
+
+<div class="card">
   <b>settings</b>
   <div class="row" style="margin-top:8px">
     <input id="set-tz" placeholder="timezone (IANA name, e.g. America/Chicago — blank = UTC)">
@@ -250,6 +265,7 @@ async function refresh() {
   $("#rows").innerHTML = rows || '<tr><td colspan="7" class="muted">no runners yet — provision one above</td></tr>';
   bindActions();
   loadMembers().catch(() => {});
+  loadMCP().catch(() => {});
   // A deep link to one door opens its fill form once (after login the reload
   // lands on the same path, so the form re-opens there too).
   if (doorName && !doorOpened) {
@@ -363,6 +379,50 @@ async function loadJobs() {
     $("#job-rows").innerHTML = empty; /* not logged in / no jobs dir */
   }
 }
+
+// MCP capabilities: the second grant plane's tile. Lists the capability servers
+// on the gateway and whether each one's own credential (the SA key) is sealed;
+// the seal form posts the key to the CP, which seals it and re-applies the
+// service. The key never leaves this page's POST and never comes back.
+async function loadMCP() {
+  const empty = '<tr><td colspan="5" class="muted">no MCP capabilities yet — ask the CPA to provision one</td></tr>';
+  try {
+    const res = await api("/api/mcp");
+    const rows = (res.capabilities || []).map((c) => {
+      const grantees = (c.grantees || []).map(esc).join(", ") || '<span class="muted">nobody (fail closed)</span>';
+      const cred = c.sa_filled
+        ? '<span class="chip green">sealed</span>'
+        : '<span class="chip yellow">unfilled</span>';
+      const where = c.namespace
+        ? '<div class="muted">' + esc(c.namespace) + ":" + esc(c.service_port) + "</div>"
+        : "";
+      return `<tr>
+        <td><b>${esc(c.name)}</b>${where}</td>
+        <td class="muted">${esc(c.url)}</td>
+        <td>${esc(c.scope) || '<span class="muted">—</span>'}</td>
+        <td>${grantees}</td>
+        <td>${cred}</td>
+      </tr>`;
+    }).join("");
+    $("#mcp-rows").innerHTML = rows || empty;
+  } catch (e) {
+    $("#mcp-rows").innerHTML = empty; /* not logged in */
+  }
+}
+$("#mcp-sa-seal").onclick = async () => {
+  const name = $("#mcp-sa-name").value.trim();
+  const sa = $("#mcp-sa-json").value.trim();
+  if (!name || !sa) { $("#mcp-out").textContent = "capability name + SA JSON are required"; return; }
+  try {
+    const res = await api("/api/mcp-sa", { capability: name, sa });
+    $("#mcp-sa-json").value = ""; /* never leave the key on screen */
+    $("#mcp-out").textContent = "sealed " + name + " — " + (res.report || "ok");
+    await loadMCP();
+  } catch (e) {
+    $("#mcp-out").textContent = "error: " + e.message;
+  }
+};
+
 $("#set-save").onclick = async () => {
   try {
     await api("/api/settings", { operator_tz: $("#set-tz").value.trim() });

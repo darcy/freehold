@@ -1185,6 +1185,13 @@ func mustRegistryRows(reg *agenttools.Registry) ([]console.AgentInfo, error) {
 	return rows, nil
 }
 
+// ReapplyMCPServices re-applies every slotted capability's service from the
+// record + CP sealed material — the console's post-seal re-apply, so a freshly
+// filled SA rolls the service pod without a full build. Idempotent.
+func ReapplyMCPServices(s *Spec, store *state.StateStore) (string, error) {
+	return s.stageMCPServices(store)
+}
+
 // stageMCPServices re-applies every SLOTTED MCP capability's SERVICE — the
 // Deployment + Service + Secret the mcp-sheets binary serves from — from the
 // capability record + the CP's sealed material (the kube-slot pattern: the

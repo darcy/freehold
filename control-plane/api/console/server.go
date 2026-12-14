@@ -216,6 +216,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.secretsList(w, r)
 	case path == "/api/secrets" && method == http.MethodPost:
 		s.secretsWrite(w, r)
+	case path == "/api/mcp" && method == http.MethodGet:
+		s.mcpList(w, r)
+	case path == "/api/mcp-sa" && method == http.MethodPost:
+		s.mcpSA(w, r)
 	case path == "/api/settings" && method == http.MethodGet:
 		s.settingsGet(w, r)
 	case path == "/api/settings" && method == http.MethodPost:
