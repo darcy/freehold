@@ -201,7 +201,7 @@ type RunnerCoords struct {
 // to the plain buzz-dev-mcp MCP command so the agent never loses message tools.
 // The image runs non-root, so the bridge + config land in /tmp (world-writable),
 // not /usr/local. Empty agentToolsURL => no bridge (plain buzz-dev-mcp).
-func agentBridgeBootstrap(agentToolsURL, agentToolsPubkey string, runner ...RunnerCoords) string {
+func agentBridgeBootstrap(agentToolsURL, agentToolsPubkey, mcpURL string, runner ...RunnerCoords) string {
 	if agentToolsURL == "" {
 		return "exec buzz-acp"
 	}
@@ -216,7 +216,19 @@ func agentBridgeBootstrap(agentToolsURL, agentToolsPubkey string, runner ...Runn
 		conf += " runner_urls=" + urls + " runner_pubkeys=" + pubs +
 			" runner_targets=" + targets + " runner_secrets=" + secrets
 	}
-	return "if curl -fsSL --max-time 25 '" + agentToolsURL + "/freehold-agent-tools-binary' -o /tmp/freehold-agent-tools && chmod +x /tmp/freehold-agent-tools 2>/dev/null && printf '" + conf + "' > /tmp/freehold-agent-tools.conf; then export BUZZ_ACP_MCP_COMMAND=/tmp/freehold-agent-tools; fi; exec buzz-acp"
+	write := "printf '" + conf + "' > /tmp/freehold-agent-tools.conf"
+	if mcpURL != "" {
+		// The MCP-only gateway key (mcptool-<pod>) rides the mounted
+		// <pod>-litellm-key Secret's `mcpkey` file (never the manifest), appended
+		// to the conf here — 0600, since the file now carries a credential. A
+		// missing file leaves mcp_key empty (no upstream) without breaking the
+		// bridge's local tools.
+		conf += " mcp_url=" + mcpURL + " mcp_key="
+		write = "printf '" + conf + "' > /tmp/freehold-agent-tools.conf" +
+			" && (cat /tmp/mcptool-key >> /tmp/freehold-agent-tools.conf 2>/dev/null || true)" +
+			" && chmod 600 /tmp/freehold-agent-tools.conf"
+	}
+	return "if curl -fsSL --max-time 25 '" + agentToolsURL + "/freehold-agent-tools-binary' -o /tmp/freehold-agent-tools && chmod +x /tmp/freehold-agent-tools 2>/dev/null && " + write + "; then export BUZZ_ACP_MCP_COMMAND=/tmp/freehold-agent-tools; fi; exec buzz-acp"
 }
 
 // runnerLists renders aligned comma lists of a pod's capability-runner coords.
@@ -323,19 +335,28 @@ func tzPodBits(tz, image string) (envLine, initBlock, mountLine, volume string) 
 // authTag is the rendered NIP-OA attestation for the agent's memory plane
 // (BUZZ_AUTH_TAG) — see authTagEnvLine. Empty omits the env: the agent then has
 // the harness but no writable long-term memory, which is the pre-fix shape.
-func AgentPodManifest(agentName, relayURL, systemPrompt, litellmBaseURL, litellmModel, litellmKeySecret, agentToolsURL, agentToolsPubkey, respondTo, respondAllowlist, authTag, operatorTZ string, runner ...RunnerCoords) string {
-	return agentPodManifest(agentName, relayURL, systemPrompt, litellmBaseURL, litellmModel, litellmKeySecret, agentToolsURL, agentToolsPubkey, respondTo, respondAllowlist, authTag, operatorTZ, 0, runner...)
+func AgentPodManifest(agentName, relayURL, systemPrompt, litellmBaseURL, litellmModel, litellmKeySecret, agentToolsURL, agentToolsPubkey, respondTo, respondAllowlist, authTag, operatorTZ, mcpURL string, runner ...RunnerCoords) string {
+	return agentPodManifest(agentName, relayURL, systemPrompt, litellmBaseURL, litellmModel, litellmKeySecret, agentToolsURL, agentToolsPubkey, respondTo, respondAllowlist, authTag, operatorTZ, mcpURL, 0, runner...)
 }
 
 // agentPodManifest is AgentPodManifest with the provider's per-request output
 // ceiling (maxOutputTokens > 0 renders BUZZ_AGENT_MAX_OUTPUT_TOKENS — the
 // harness's 65536 default 400s on providers with a lower hard cap, e.g.
 // Anthropic's 64000, refusing every agent's first LLM call).
-func agentPodManifest(agentName, relayURL, systemPrompt, litellmBaseURL, litellmModel, litellmKeySecret, agentToolsURL, agentToolsPubkey, respondTo, respondAllowlist, authTag, operatorTZ string, maxOutputTokens int, runner ...RunnerCoords) string {
+func agentPodManifest(agentName, relayURL, systemPrompt, litellmBaseURL, litellmModel, litellmKeySecret, agentToolsURL, agentToolsPubkey, respondTo, respondAllowlist, authTag, operatorTZ, mcpURL string, maxOutputTokens int, runner ...RunnerCoords) string {
 	pod := sanitizePodName(agentName)
 	secret := pod + "-identity"
 	promptCm := pod + "-prompt"
-	podCmd := agentBridgeBootstrap(agentToolsURL, agentToolsPubkey, runner...)
+	podCmd := agentBridgeBootstrap(agentToolsURL, agentToolsPubkey, mcpURL, runner...)
+	// The MCP upstream's key mounts as a FILE (the harness env-clears before
+	// spawning the bridge, so env keys never reach it): the same
+	// <pod>-litellm-key Secret's `mcpkey` entry, read by the bootstrap into the
+	// 0600 conf.
+	mcpMount, mcpVolume := "", ""
+	if mcpURL != "" {
+		mcpMount = "    - {name: mcptool-key, mountPath: /tmp/mcptool-key, readOnly: true, subPath: mcpkey}\n"
+		mcpVolume = "  - name: mcptool-key\n    secret: {secretName: " + litellmKeySecret + "}\n"
+	}
 	respondAllowlistEnv := ""
 	if respondAllowlist != "" {
 		respondAllowlistEnv = fmt.Sprintf("    - {name: BUZZ_ACP_RESPOND_TO_ALLOWLIST, value: %q}\n", respondAllowlist)
@@ -441,8 +462,8 @@ spec:
 		respondTo, maxTokensEnv, agentToolsURL, agentToolsPubkey, respondAllowlistEnv, authTagEnv, runnerEnv, tzEnv,
 		litellmBaseURL, litellmModel,
 		litellmKeySecret, AgentLiteLLMKeySecretKey,
-		secret, secret, AgentHomePath, SystemPromptPath, SystemPromptFile, tzMount,
-		AgentWorkspaceDir(pod), promptCm, tzVolume, pod, pod)
+		secret, secret, AgentHomePath, SystemPromptPath, SystemPromptFile, tzMount + mcpMount,
+		AgentWorkspaceDir(pod), promptCm, tzVolume + mcpVolume, pod, pod)
 }
 
 // indentSystemPrompt indents every prompt line by four spaces so it embeds as
@@ -474,7 +495,7 @@ func indentSystemPrompt(prompt string) string {
 // AgentManifestScript renders the pod-apply script. maxOutputTokens is the
 // provider's per-request output ceiling (0 = the harness default) — see
 // agentPodManifest.
-func AgentManifestScript(k3sVmid uint32, relayURL, systemPrompt, litellmBaseURL, litellmModel, agentName, litellmKeySecret, agentToolsURL, agentToolsPubkey, respondTo, respondAllowlist, authTag, operatorTZ string, maxOutputTokens int, runner ...RunnerCoords) string {
+func AgentManifestScript(k3sVmid uint32, relayURL, systemPrompt, litellmBaseURL, litellmModel, agentName, litellmKeySecret, agentToolsURL, agentToolsPubkey, respondTo, respondAllowlist, authTag, operatorTZ, mcpURL string, maxOutputTokens int, runner ...RunnerCoords) string {
 	pod := sanitizePodName(agentName)
 	wsDir := AgentWorkspaceDir(pod)
 	return fmt.Sprintf(`set -euo pipefail
@@ -501,7 +522,7 @@ $EX "$K delete pod %s -n agents --ignore-not-found=true >/dev/null 2>&1 || true"
 $EX "$K apply -f /tmp/agent-manifests/%s.yaml"
 $EX "$K wait --for=condition=Ready pod/%s -n agents --timeout=300s"
 echo AGENT_LEG1_OK`,
-		k3sVmid, wsDir, wsDir, pod, agentPodManifest(agentName, relayURL, systemPrompt, litellmBaseURL, litellmModel, litellmKeySecret, agentToolsURL, agentToolsPubkey, respondTo, respondAllowlist, authTag, operatorTZ, maxOutputTokens, runner...),
+		k3sVmid, wsDir, wsDir, pod, agentPodManifest(agentName, relayURL, systemPrompt, litellmBaseURL, litellmModel, litellmKeySecret, agentToolsURL, agentToolsPubkey, respondTo, respondAllowlist, authTag, operatorTZ, mcpURL, maxOutputTokens, runner...),
 		k3sVmid, pod, pod, pod, pod, pod)
 }
 
@@ -515,12 +536,12 @@ echo AGENT_LEG1_OK`,
 // CP toolset. The CPA's inbound author gate is "anyone" — relay membership is
 // the bound; the CPA is the system's main user touchpoint and every agent's
 // delegate.
-func CPAManifestScript(k3sVmid uint32, relayURL, systemPrompt, cpaName, litellmBaseURL, litellmKeySecret, agentToolsURL, agentToolsPubkey, authTag, operatorTZ string, maxOutputTokens int, runner ...RunnerCoords) string {
+func CPAManifestScript(k3sVmid uint32, relayURL, systemPrompt, cpaName, litellmBaseURL, litellmKeySecret, agentToolsURL, agentToolsPubkey, authTag, operatorTZ, mcpURL string, maxOutputTokens int, runner ...RunnerCoords) string {
 	keySec := litellmKeySecret
 	if keySec == "" {
 		keySec = sanitizePodName(cpaName) + "-litellm-key"
 	}
-	return AgentManifestScript(k3sVmid, relayURL, systemPrompt, litellmBaseURL, CoreLiteLLMModel, cpaName, keySec, agentToolsURL, agentToolsPubkey, "anyone", "", authTag, operatorTZ, maxOutputTokens, runner...)
+	return AgentManifestScript(k3sVmid, relayURL, systemPrompt, litellmBaseURL, CoreLiteLLMModel, cpaName, keySec, agentToolsURL, agentToolsPubkey, "anyone", "", authTag, operatorTZ, mcpURL, maxOutputTokens, runner...)
 }
 
 // AgentIdentityScript creates the agent's identity Secret (nsec + owner) in
@@ -557,22 +578,31 @@ func CPAIdentityScript(k3sVmid uint32, nsecSecretHex, ownerPub string) string {
 // master (worlds predating per-agent keys), or a key dead at the gateway
 // (a wiped Postgres, an aborted remove's revoke). Rotation is what makes a
 // re-mint reach the pod without hand-deleting Secrets.
-func AgentLiteLLMKeyScript(k3sVmid uint32, agentName, litellmKey string) string {
+func AgentLiteLLMKeyScript(k3sVmid uint32, agentName, litellmKey, mcpKey string) string {
 	pod := sanitizePodName(agentName)
 	secret := pod + "-litellm-key"
+	// The Secret carries the model key (`key`, the env's OPENAI_COMPAT_API_KEY)
+	// and, when a world has MCP capabilities, the agent's MCP-only gateway key
+	// (`mcpkey`, mounted as a file the bridge reads into its conf).
+	mcpFetch, mcpCond, mcpLiteral := "", "", ""
+	if mcpKey != "" {
+		mcpFetch = "\ncurm=$($EX \"$K get secret " + secret + " -n agents -o jsonpath='{.data.mcpkey}'\" 2>/dev/null | base64 -d || true)"
+		mcpCond = " || [ \"$curm\" != " + shQ(mcpKey) + " ]"
+		mcpLiteral = " --from-literal=mcpkey=" + shQ(mcpKey)
+	}
 	return fmt.Sprintf(`set -euo pipefail
 K="/usr/local/bin/kubectl --kubeconfig /etc/rancher/k3s/k3s.yaml"
 EX="pct exec %d -- sh -c"
 $EX "$K create ns agents 2>/dev/null || true"
-# Anything but the CP store's current key (absent, the legacy gateway
-# master, a dead/revoked key) is replaced; a match is a no-op.
-cur=$($EX "$K get secret %s -n agents -o jsonpath='{.data.key}'" 2>/dev/null | base64 -d || true)
-if [ "$cur" != %s ]; then
+# Anything but the CP store's current key(s) (absent, the legacy gateway
+# master, a dead/revoked key, a stale MCP key) is replaced; a match is a no-op.
+cur=$($EX "$K get secret %s -n agents -o jsonpath='{.data.key}'" 2>/dev/null | base64 -d || true)%s
+if [ "$cur" != %s ]%s; then
   $EX "$K delete secret %s -n agents --ignore-not-found=true >/dev/null 2>&1 || true"
-  $EX "$K create secret generic %s -n agents --from-literal=key=%s"
+  $EX "$K create secret generic %s -n agents --from-literal=key=%s%s"
 fi
 echo AGENT_LITELLM_KEY_OK`,
-		k3sVmid, secret, shQ(litellmKey), secret, secret, shQ(litellmKey))
+		k3sVmid, secret, mcpFetch, shQ(litellmKey), mcpCond, secret, secret, shQ(litellmKey), mcpLiteral)
 }
 
 // AgentRetireScript deletes an agent's derived k8s objects (pod, service,

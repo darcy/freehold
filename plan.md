@@ -249,7 +249,7 @@ MCP-service manifests + a re-apply stage, docs.
 | **2. LiteLLM permissions** | `mcptool-<pod>` mint/update/delete, fleet-wide `no-mcp-servers` sweep + drift overwrite, ConfigMap flag, registration helper. | Default-deny MCP, CP-authoritative permissions. | 2–3 days |
 | **3. Unified grants** | `provision_mcp`, `grant_capability`, `revoke_capability`; dispatch, guards, kill switch; console/CLI. | One grant/revoke surface for both planes. | 3–4 days |
 | **4. MCP services — DONE** | The `mcp` slot carved (baseline Pod Security), the `freehold-mcp-sheets` service (a stdlib-only pinned/authed MCP server riding the SPRIG image + a bootstrap fetch), `stageMCPServices` (the kube-slot re-apply pattern), `freehold-console mcp-sa` (the SA-key fill), `spreadsheet_id` end-to-end, the tolerant updater download, the port-space guard. **Live-smoke-tested on librem** (findings below). | The full chain verified on a real world. | done |
-| **5. Bridge** | MCP-over-HTTP upstream keyed from the conf file, merge/route/shadow-drop, SSE parsing, degradation. | Native MCP tools in the agent harness. | 3–5 days |
+| **5. Bridge — DONE** | The stdio bridge aggregates the LiteLLM `/mcp` upstream: the agent's `mcptool-<pod>` key (a second entry in its `<pod>-litellm-key` Secret, mounted as a file the bootstrap appends into the 0600 conf — never the manifest, never env) grants the capability tools, merged into `tools/list` (local wins a collision) and routed on `tools/call` (local first). Session-stateful (initialize once, keep `Mcp-Session-Id`), JSON-or-SSE parsed, and a gateway outage degrades to local tools. **Live-verified on librem**: the `ai` pod's bridge lists `sheet_a_ro-get_info`/`-get_cells` and `tools/call get_info` returned the real sheet. | Native MCP tools in the agent harness. | done |
 | **6. Docs + acceptance** | Skill/prompt/docs; e2e; audit/readiness. | Docs match code; acceptance green. | 2–3 days |
 
 ### Phase 0 findings (live-verified against LiteLLM `main-stable`, 2026-11-05)
@@ -333,15 +333,18 @@ through the world's own doors:
    agent-tools port directly) — the service needs NO hostNetwork; the slot's
    baseline Pod Security (which rejects host namespaces — live-verified) is
    compatible.
-9. **The end-to-end tools path verified**: a throwaway key granted the
-   capability → `/mcp` initialize (the gateway is SESSION-STATEFUL — the
-   bridge must initialize first + keep the `Mcp-Session-Id`) →
-   `tools/list` returns the capability's PINNED read-only tools
-   (`sheet_a_ro-get_info`/`-get_cells`, `server_outcomes: ok`) →
-   `tools/call get_cells` proxied to the service (broker-authed) and failed
-   EXACTLY as designed ("no service account configured") — every hop except
-   the real Google call verified; that hop needs the operator's SA key + a
-   shared sheet.
+9. **The end-to-end tools path verified — against a real sheet**: a
+   throwaway key granted the capability → `/mcp` initialize (the gateway is
+   SESSION-STATEFUL — the bridge must initialize first + keep the
+   `Mcp-Session-Id`) → `tools/list` returns the capability's PINNED
+   read-only tools (`sheet_a_ro-get_info`/`-get_cells`, `server_outcomes:
+   ok`) → `tools/call` proxied to the service (broker-authed) → the REAL
+   Google Sheets API (a sealed service-account key, the sheet shared with
+   its email) → `get_info` returned the sheet's title + tabs and
+   `get_cells` returned real cell values. The whole chain — record →
+   registration → service pod → Google — is proven end-to-end on librem
+   (SA sealed via `freehold-console mcp-sa`, the record pinned to the real
+   `spreadsheet_id`, the build re-applied the Secret + Deployment).
 10. **Watch the throwaway keys**: a probe key minted then crashed-over stays
     live on the gateway — the fleet sweep sweeps it to the sentinel at the
     next build (self-healing verified).
