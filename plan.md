@@ -85,10 +85,11 @@ runner doors (PVE, kube, host repair) stay exec-only, roster-granted  [unchanged
    token, seals it into the slot runner's package itself via
    `provisioner.AddSecret`, and sets the LiteLLM side (it holds the master
    key). No human ever handles the token.
-5. **SA key delivery needs a form, not a shell.** `add-secret --secret-env`
-   on the CP guest would put a multi-line JSON key in a shell (history +
-   process list). Console work item: a web fill form for a NAMED secret on a
-   slot runner — the same door-page pattern credential fills use today.
+5. **SA key delivery is a form, not a shell — built (Phase 6.5).** The
+   console's MCP tile (`/api/mcp-sa`) seals a capability's own credential into
+   the CP litellm store and re-applies the service; the key never enters a
+   shell, history, or the process list. `freehold-console mcp-sa` remains the
+   headless path.
 6. **The `mcp` slot is near node-root.** A full-namespace Role can schedule
    privileged pods → root on the k3s node. The carve labels the namespace
    `pod-security.kubernetes.io/enforce=restricted` (ideally every slot
@@ -251,6 +252,7 @@ MCP-service manifests + a re-apply stage, docs.
 | **4. MCP services — DONE** | The `mcp` slot carved (baseline Pod Security), the `freehold-mcp-sheets` service (a stdlib-only pinned/authed MCP server riding the SPRIG image + a bootstrap fetch), `stageMCPServices` (the kube-slot re-apply pattern), `freehold-console mcp-sa` (the SA-key fill), `spreadsheet_id` end-to-end, the tolerant updater download, the port-space guard. **Live-smoke-tested on librem** (findings below). | The full chain verified on a real world. | done |
 | **5. Bridge — DONE** | The stdio bridge aggregates the LiteLLM `/mcp` upstream: the agent's `mcptool-<pod>` key (a second entry in its `<pod>-litellm-key` Secret, mounted as a file the bootstrap appends into the 0600 conf — never the manifest, never env) grants the capability tools, merged into `tools/list` (local wins a collision) and routed on `tools/call` (local first). Session-stateful (initialize once, keep `Mcp-Session-Id`), JSON-or-SSE parsed, and a gateway outage degrades to local tools. **Live-verified on librem**: the `ai` pod's bridge lists `sheet_a_ro-get_info`/`-get_cells` and `tools/call get_info` returned the real sheet. | Native MCP tools in the agent harness. | done |
 | **6. Docs + acceptance — DONE** | The granting skill carries the MCP plane (one grant surface, key-permission grants, CP-authoritative drift overwrite, department containment, untrusted tool output, the flow + verification); the CPA prompt names `provision_mcp`/`grant_capability`/`revoke_capability`; `docs/AI.md`, `docs/ARCHITECTURE.md`, `docs/FREEHOLD.md`, and `AGENTS.md` state the plane's current behavior (and its open gaps). The MCP mechanics are covered by the `cpbuild` unit tests, and the plane was verified end-to-end on librem (a real sheet through the gateway + the agent bridge). | Docs match code; acceptance green. | done |
+| **6.5. Console seal form — DONE** | The console's MCP tile (`/api/mcp` + `/api/mcp-sa`) lists the capabilities and seals a capability's own credential (the SA key) into the CP litellm store, then re-applies the service; a credential-checksum pod-template annotation rolls the pod on a key change. The SA fill is a web form, not a shell. | Sealing is a web form; the CLI verb remains. | done |
 
 ### Phase 0 findings (live-verified against LiteLLM `main-stable`, 2026-11-05)
 

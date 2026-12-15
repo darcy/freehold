@@ -3,6 +3,7 @@ package cpbuild
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -1185,6 +1186,13 @@ func mustRegistryRows(reg *agenttools.Registry) ([]console.AgentInfo, error) {
 	return rows, nil
 }
 
+// ReapplyMCPServices re-applies every slotted capability's service from the
+// record + CP sealed material — the console's post-seal re-apply, so a freshly
+// filled SA rolls the service pod without a full build. Idempotent.
+func ReapplyMCPServices(s *Spec, store *state.StateStore) (string, error) {
+	return s.stageMCPServices(store)
+}
+
 // stageMCPServices re-applies every SLOTTED MCP capability's SERVICE — the
 // Deployment + Service + Secret the mcp-sheets binary serves from — from the
 // capability record + the CP's sealed material (the kube-slot pattern: the
@@ -1233,6 +1241,16 @@ func (s *Spec) stageMCPServices(store *state.StateStore) (string, error) {
 		report = append(report, fmt.Sprintf("MCP service %s (%s): %s", rec.ServerName, rec.URL, note))
 	}
 	return strings.Join(report, "\n"), nil
+}
+
+// credentialChecksum fingerprints the service's mutable credentials (the SA key
+// + the broker token) into a pod-template annotation, so a rotation changes the
+// template and rolls the pod. Without it a changed Secret would not roll the
+// pod — env secretKeyRefs are read at pod creation, so the pod would keep the
+// old key until a manual restart.
+func credentialChecksum(saKeyJSON, brokerToken string) string {
+	sum := sha256.Sum256([]byte(saKeyJSON + "\x00" + brokerToken))
+	return hex.EncodeToString(sum[:])
 }
 
 // mcpServiceManifest renders one MCP service's manifests as a kubectl-
@@ -1307,7 +1325,10 @@ func mcpServiceManifest(rec state.MCPCapabilityRecord, saKeyJSON, brokerToken, c
 				"replicas": 1,
 				"selector": map[string]any{"matchLabels": map[string]any{"app": rec.ServerName}},
 				"template": map[string]any{
-					"metadata": map[string]any{"labels": map[string]any{"app": rec.ServerName}},
+					"metadata": map[string]any{
+						"labels":      map[string]any{"app": rec.ServerName},
+						"annotations": map[string]any{"freehold.fh/credential-checksum": credentialChecksum(saKeyJSON, brokerToken)},
+					},
 					"spec": map[string]any{
 						// NO hostNetwork: the slot's baseline Pod Security
 						// rejects host namespaces, and the pod-CNI → LAN path

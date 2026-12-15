@@ -73,6 +73,34 @@
 </table>
 
 <div class="card">
+  <b>MCP capabilities</b>
+  <div class="small">Capability servers registered on the gateway (the second grant plane — tools granted on an agent's MCP key). Add a read-only sheet capability below, seal its credential (a Google service-account key — never enters an agent's context), and grant agents to it. A changed key rolls the service pod.</div>
+  <table style="margin-top:8px">
+    <thead><tr><th>capability</th><th>url</th><th>scope</th><th>grantees</th><th>credential</th><th></th></tr></thead>
+    <tbody id="mcp-rows"></tbody>
+  </table>
+  <div class="small" style="margin-top:12px"><b>add a sheet</b> — provision a read-only capability pinned to a spreadsheet and grant it</div>
+  <div class="row" style="margin-top:8px">
+    <input id="mcp-new-name" placeholder="capability name (e.g. mops-sheet-ro)">
+    <input id="mcp-new-sheet" placeholder="spreadsheet id">
+    <input id="mcp-new-grant" placeholder="grant to agent (e.g. ai)">
+  </div>
+  <div class="row" style="margin-top:8px">
+    <input id="mcp-new-scope" placeholder="scope (default spreadsheet:readonly)">
+    <input id="mcp-new-tools" placeholder="tools (default get_info,get_cells)">
+    <button id="mcp-new-provision">provision capability</button>
+  </div>
+  <div class="small" id="mcp-new-out"></div>
+  <div class="small" style="margin-top:12px"><b>seal a capability's credential</b> — a Google service-account JSON key</div>
+  <div class="row" style="margin-top:8px">
+    <input id="mcp-sa-name" placeholder="capability name (e.g. sheet-a-ro)">
+    <button id="mcp-sa-seal">seal credential</button>
+  </div>
+  <textarea id="mcp-sa-json" placeholder="paste the service-account JSON key — sealed to the CP, never stored in the clear or shown again" style="width:100%;min-height:7rem;margin-top:8px"></textarea>
+  <div class="small" id="mcp-out"></div>
+</div>
+
+<div class="card">
   <b>settings</b>
   <div class="row" style="margin-top:8px">
     <input id="set-tz" placeholder="timezone (IANA name, e.g. America/Chicago — blank = UTC)">
@@ -250,6 +278,7 @@ async function refresh() {
   $("#rows").innerHTML = rows || '<tr><td colspan="7" class="muted">no runners yet — provision one above</td></tr>';
   bindActions();
   loadMembers().catch(() => {});
+  loadMCP().catch(() => {});
   // A deep link to one door opens its fill form once (after login the reload
   // lands on the same path, so the form re-opens there too).
   if (doorName && !doorOpened) {
@@ -363,6 +392,98 @@ async function loadJobs() {
     $("#job-rows").innerHTML = empty; /* not logged in / no jobs dir */
   }
 }
+
+// MCP capabilities: the second grant plane's tile. Lists the capability servers
+// on the gateway and whether each one's own credential (the SA key) is sealed;
+// the seal form posts the key to the CP, which seals it and re-applies the
+// service. The key never leaves this page's POST and never comes back.
+async function loadMCP() {
+  const empty = '<tr><td colspan="6" class="muted">no MCP capabilities yet — add a sheet above</td></tr>';
+  try {
+    const res = await api("/api/mcp");
+    const rows = (res.capabilities || []).map((c) => {
+      const grantees = (c.grantees || []).map(esc).join(", ") || '<span class="muted">nobody (fail closed)</span>';
+      const cred = c.sa_filled
+        ? '<span class="chip green">sealed</span>'
+        : '<span class="chip yellow">unfilled</span>';
+      const where = c.namespace
+        ? '<div class="muted">' + esc(c.namespace) + ":" + esc(c.service_port) + "</div>"
+        : "";
+      return `<tr>
+        <td><b>${esc(c.name)}</b>${where}</td>
+        <td class="muted">${esc(c.url)}</td>
+        <td>${esc(c.scope) || '<span class="muted">—</span>'}</td>
+        <td>${grantees}</td>
+        <td>${cred}</td>
+        <td>
+          <div class="row">
+            <button data-mcp-grant="${esc(c.name)}">grant</button>
+            <button class="danger" data-mcp-retire="${esc(c.name)}">retire</button>
+          </div>
+        </td>
+      </tr>`;
+    }).join("");
+    $("#mcp-rows").innerHTML = rows || empty;
+    bindMCPActions();
+  } catch (e) {
+    $("#mcp-rows").innerHTML = empty; /* not logged in */
+  }
+}
+
+function bindMCPActions() {
+  $("#mcp-rows").querySelectorAll("button").forEach((b) => {
+    b.onclick = async () => {
+      try {
+        if (b.dataset.mcpGrant) {
+          const agent = prompt("grant " + b.dataset.mcpGrant + " to which agent? (agent name)");
+          if (!agent) return;
+          const res = await api("/api/mcp-grant", { name: b.dataset.mcpGrant, grant_to: agent });
+          $("#mcp-out").textContent = res.report || "granted";
+          await loadMCP();
+        } else if (b.dataset.mcpRetire) {
+          if (!confirm("retire the capability " + b.dataset.mcpRetire + "? removes its gateway registration and every agent's grant; its service Deployment is yours to remove.")) return;
+          const res = await api("/api/mcp-revoke", { name: b.dataset.mcpRetire });
+          $("#mcp-out").textContent = res.report || "retired";
+          await loadMCP();
+        }
+      } catch (e) { $("#mcp-out").textContent = "error: " + e.message; }
+    };
+  });
+}
+
+$("#mcp-new-provision").onclick = async () => {
+  const name = $("#mcp-new-name").value.trim();
+  const sheet = $("#mcp-new-sheet").value.trim();
+  const grant = $("#mcp-new-grant").value.trim();
+  if (!name || !sheet || !grant) { $("#mcp-new-out").textContent = "name + spreadsheet id + agent are required"; return; }
+  try {
+    const tools = $("#mcp-new-tools").value.split(",").map((s) => s.trim()).filter(Boolean);
+    const res = await api("/api/mcp-provision", {
+      name, spreadsheet_id: sheet, grant_to: grant,
+      scope: $("#mcp-new-scope").value.trim() || undefined,
+      tools: tools.length ? tools : undefined,
+    });
+    $("#mcp-new-out").textContent = res.report || "provisioned";
+    $("#mcp-new-name").value = ""; $("#mcp-new-sheet").value = ""; $("#mcp-new-grant").value = "";
+    $("#mcp-new-scope").value = ""; $("#mcp-new-tools").value = "";
+    await loadMCP();
+  } catch (e) { $("#mcp-new-out").textContent = "error: " + e.message; }
+};
+
+$("#mcp-sa-seal").onclick = async () => {
+  const name = $("#mcp-sa-name").value.trim();
+  const sa = $("#mcp-sa-json").value.trim();
+  if (!name || !sa) { $("#mcp-out").textContent = "capability name + SA JSON are required"; return; }
+  try {
+    const res = await api("/api/mcp-sa", { capability: name, sa });
+    $("#mcp-sa-json").value = ""; /* never leave the key on screen */
+    $("#mcp-out").textContent = "sealed " + name + " — " + (res.report || "ok");
+    await loadMCP();
+  } catch (e) {
+    $("#mcp-out").textContent = "error: " + e.message;
+  }
+};
+
 $("#set-save").onclick = async () => {
   try {
     await api("/api/settings", { operator_tz: $("#set-tz").value.trim() });
