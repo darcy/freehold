@@ -85,14 +85,22 @@ func gitDataChownCmd() string {
 // composePatchScript returns the (guest-run) script that patches the bundle's
 // compose.yml onto the RustFS engine. The bundle is re-extracted at every
 // build, so the patch is marker-gated and re-applies after every extract.
-// It replaces ONLY the `minio` service block — the service NAME survives so
-// the relay's BUZZ_S3_ENDPOINT (http://minio:9000), the relay's depends_on,
-// and the minio-init mc job (mb + anonymous-none, both supported by RustFS)
-// hold unchanged — and adds the new data volume. Shipped base64 (the sh -c
-// exec wrapper is single-quote-free; the script itself is not).
+// Each patch is gated on its OWN marker (a world already patched for rustfs
+// still gets a later redis patch, and vice versa). It replaces ONLY the
+// `minio` service block — the service NAME survives so the relay's
+// BUZZ_S3_ENDPOINT (http://minio:9000), the relay's depends_on, and the
+// minio-init mc job (mb + anonymous-none, both supported by RustFS) hold
+// unchanged — and adds the new data volume. The redis patch wraps redis's
+// entrypoint so a hard power-loss's torn AOF tail (a trailing partial write)
+// is repaired in place before the server loads it: upstream's
+// `--appendonly yes` restart-loops forever on one otherwise, taking the
+// relay — and every agent behind it — down until an operator hand-repairs.
+// On a healthy AOF the check is a no-op pass, so worlds that reboot clean
+// behave exactly as before. Shipped base64 (the sh -c exec wrapper is
+// single-quote-free; the script itself is not).
 func composePatchScript(dir string) string {
 	return "set -e\ncd " + dir + "/deploy/compose\n" +
-		"grep -q \"rustfs/rustfs\" compose.yml && exit 0\n" +
+		"if ! grep -q \"rustfs/rustfs\" compose.yml; then\n" +
 		`awk '
   BEGIN { inminio = 0; replaced = 0; voladded = 0 }
   /^  minio:$/ && replaced == 0 {
@@ -131,6 +139,28 @@ func composePatchScript(dir string) string {
 mv compose.yml.next compose.yml
 grep -q "rustfs/rustfs" compose.yml
 grep -q "buzz-rustfs-data" compose.yml
+fi
+if ! grep -q "redis-check-aof" compose.yml; then
+awk '
+  # The AOF-repair entrypoint rides ABOVE the original command line (kept
+  # verbatim — the compose-time ${REDIS_PASSWORD:?} interpolation of the
+  # upstream bundle stays). docker-entrypoint.sh keeps redis running as the
+  # redis user with its own chown/su-exec handling; the fix runs first as
+  # root. The manifest glob is empty on a fresh world (nothing to repair),
+  # and --fix on a healthy AOF prompts nothing and changes nothing. Every $
+  # the runtime shell must see is doubled — compose would otherwise
+  # interpolate them away.
+  /^    command: \["redis-server"/ {
+    print "    entrypoint: [\"sh\", \"-c\", \"for f in /data/appendonlydir/*.manifest; do [ -e \\\"$$f\\\" ] && printf y | redis-check-aof --fix \\\"$$f\\\" || true; done; exec /usr/local/bin/docker-entrypoint.sh \\\"$$@\\\"\", \"--\"]"
+    print
+    next
+  }
+  { print }
+' compose.yml > compose.yml.next
+mv compose.yml.next compose.yml
+grep -q "redis-check-aof" compose.yml
+grep -q "appendonly" compose.yml
+fi
 `
 }
 
