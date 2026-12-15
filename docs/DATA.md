@@ -50,6 +50,16 @@ rests on keeping the two halves on separate volumes.
     same guarded commands as the operator (a rollback survives its own guest's stop via a
     detached host-side script). All three backup-family verbs take `--ssh-key` for that
     path (default from the box: the DOOR_SPEC key).
+*   **The PVE half rides the same repo; the TrueNAS payloads ride their own.**
+    `freehold backup scope add` records extra host paths in the profile config —
+    PVE's `/etc/pve`, `/etc/network/interfaces`, `/etc/fstab`, the backup
+    scripts and systemd units — and `BackupArgs` includes them, so
+    `install-timer` re-renders the host's scope from desired state, never a
+    hand-edited script. The repo's own password + backend credentials are
+    always excluded (they unlock the repo and must live outside it). Files on
+    TrueNAS (photos, docs, media, nextcloud files) are covered by the NAS's own
+    off-site pipeline, not by the host restic; the host restic owns the PVE
+    half — the durable plane + the configs/scripts/units that describe it.
 *   **The off-site leg keeps a host-side timer, rendered from the verb.**
     `freehold backup install-timer` writes `/srv/nobackup/freehold-backup{,-verify}.sh`
     plus four systemd units to the PVE host, embedding the exact restic line `backup run`
@@ -65,9 +75,11 @@ rests on keeping the two halves on separate volumes.
     run must work with everything else down. Root on the PVE host can already read and
     destroy every plaintext byte of the plane — a backup credential there is no new
     tier. The files sit under `/srv/nobackup` (the `backup=0` half), so they can never
-    recursively end up inside a backup, and they exist in exactly two places (the box's
-    profile dir + the host, both 0600) so either can die without losing the repo. The
-    later tightening is secret-env injection over the runner — deliberately not yet,
+    recursively end up inside a backup. The repo password + URI exist in two places
+    (the box's profile dir + the host, both 0600), so either can die without losing
+    the repo; the backend env exists on the host only (the `--env` pairs ride the
+    init command line, never the box), so a host loss means re-supplying the backend
+    keys at init. The later tightening is secret-env injection over the runner — deliberately not yet,
     because it would break the host-runs-alone property. Mitigation today: scope the B2
     application key to the bucket so a leaked host copy cannot delete the off-site
     history.
@@ -88,8 +100,11 @@ rests on keeping the two halves on separate volumes.
     runbook yet.
 *   The "back this up?" check-in has no trigger yet (`docs/FREEHOLD.md`).
 *   A host rebuild wipes `/srv/nobackup` — the timers and credential files go with it.
-    The box's profile copy survives, so `backup init` (adopt) or `install-timer`
-    re-lands them, but nothing automates that yet.
+    `backup init` re-lands the restic password from the box's copy (and the repo URI
+    is recorded); the backend env is not stored on the box, so re-supply `--env`.
+    The scripts + units are in the repo only after an explicit `freehold backup scope
+    add` (the default scope is empty). Still operator-driven: nothing automates the
+    post-rebuild `backup init`/`install-timer` yet.
 
 ## Future
 

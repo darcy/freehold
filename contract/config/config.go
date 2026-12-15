@@ -53,6 +53,7 @@ type Config struct {
 	Proxy            ProxySpec   `toml:"proxy"`
 	Lxc              LxcSpec     `toml:"lxc"`
 	Plane            PlaneSpec   `toml:"plane,omitempty"`
+	Backup           BackupSpec  `toml:"backup,omitempty"`
 	Dns              DnsSpec     `toml:"dns,omitempty"`
 	Edge             EdgeSpec    `toml:"edge,omitempty"`
 	Litellm          LitellmSpec `toml:"litellm,omitempty"`
@@ -258,6 +259,16 @@ type PlaneSpec struct {
 type PlaneMount struct {
 	Source    string `toml:"source"`
 	GuestPath string `toml:"guest_path"`
+}
+
+// BackupSpec is the operator's extra off-site scope: host paths OUTSIDE the
+// durable plane (PVE host config, the backup scripts/units themselves) that
+// ride the same restic repo. Excludes are restic --exclude patterns. The
+// repo's own password + backend credential files are always excluded by the
+// verb, whatever this list says.
+type BackupSpec struct {
+	ExtraPaths []string `toml:"extra_paths,omitempty"`
+	Excludes   []string `toml:"excludes,omitempty"`
 }
 
 // CoLocatedRunnerMCPAddr is the loopback MCP address the CP deploy (bootstrap-cp)

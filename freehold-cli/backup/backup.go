@@ -50,7 +50,10 @@ func ProbeCmd(uri string) string {
 }
 
 // BackupArgs is the run scope: every recorded durable-plane mount source
-// (host paths), tagged so one repo can hold several worlds.
+// (host paths), the operator's extra host paths ([backup] extra_paths — PVE
+// config, the backup scripts/units), and the profile config, tagged so one
+// repo can hold several worlds. The repo's own password + backend creds are
+// always excluded: they unlock the repo and must live outside it.
 func BackupArgs(cfg *config.Config) (string, error) {
 	var sources []string
 	var excludes []string
@@ -72,15 +75,23 @@ func BackupArgs(cfg *config.Config) (string, error) {
 			}
 		}
 	}
+	sources = append(sources, cfg.Backup.ExtraPaths...)
+	// Never put the repo's key or backend credentials inside the repo they
+	// unlock. The .push temps are the upload's pre-rename staging names.
+	for _, p := range []string{hostPasswordFile, hostEnvFile, hostProbeFile} {
+		excludes = append(excludes, "--exclude", p, "--exclude", p+".push")
+	}
+	for _, e := range cfg.Backup.Excludes {
+		excludes = append(excludes, "--exclude", e)
+	}
 	if len(sources) == 0 {
-		return "", fmt.Errorf("no durable-plane mounts recorded — nothing to back up")
+		return "", fmt.Errorf("no durable-plane mounts or extra backup paths recorded — nothing to back up")
 	}
-	if cfg.Name == "" {
-		// Pre---name worlds (domain-derived names) have nothing to tag with
-		// — a bare `--tag ` fails restic's parser.
-		return "backup " + strings.Join(sources, " ") + " " + hostConfigFile + " " + strings.Join(excludes, " ") + " --tag freehold", nil
+	args := "backup " + strings.Join(sources, " ") + " " + hostConfigFile + " " + strings.Join(excludes, " ") + " --tag freehold"
+	if cfg.Name != "" {
+		args += " --tag " + cfg.Name
 	}
-	return "backup " + strings.Join(sources, " ") + " " + hostConfigFile + " " + strings.Join(excludes, " ") + " --tag freehold --tag " + cfg.Name, nil
+	return args, nil
 }
 
 // LoadPassword returns the profile-local restic password, generating a
@@ -575,15 +586,25 @@ func setup(cmd *cobra.Command, withEnv bool) (uri string, envPairs []string, cfg
 	// lost world needs the domains/coords; this repo = restic-only restores
 	// read it here). Pushed EVERY setup — it is the CURRENT world's desired
 	// state, and a stale config here would restore wrong coords.
-	if raw, rerr := os.ReadFile(common.ProfileConfigPath(cmd)); rerr == nil {
-		if _, perr := exec(fmt.Sprintf("mkdir -p %s && echo %s | base64 -d > %s && chmod 600 %s",
-			filepath.Dir(hostConfigFile), base64.StdEncoding.EncodeToString(raw), hostConfigFile, hostConfigFile), 60); perr != nil {
-			err = perr
-			return
-		}
+	if perr := pushHostConfig(exec, common.ProfileConfigPath(cmd)); perr != nil {
+		err = perr
+		return
 	}
 
 	return
+}
+
+// pushHostConfig ships the profile config to the host's /srv/nobackup, where
+// it is part of the backup scope. Absent config is not fatal (a bare host's
+// verb surface may have none yet); a failed push is.
+func pushHostConfig(exec drive.ExecFunc, cfgPath string) error {
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return nil
+	}
+	_, perr := exec(fmt.Sprintf("mkdir -p %s && echo %s | base64 -d > %s && chmod 600 %s",
+		filepath.Dir(hostConfigFile), base64.StdEncoding.EncodeToString(raw), hostConfigFile, hostConfigFile), 60)
+	return perr
 }
 
 // settleDecision is the password settlement's outcome: which password is the
@@ -694,6 +715,12 @@ var installTimerCmd = &cobra.Command{
 			return err
 		}
 		defer cleanup()
+		// The host's config copy is part of the scope; refresh it here too so
+		// a re-render after a plane/scope change does not back up stale coords
+		// until the next verb run.
+		if perr := pushHostConfig(exec, common.ProfileConfigPath(cmd)); perr != nil {
+			return perr
+		}
 		bargs, err := BackupArgs(cfg)
 		if err != nil {
 			return err
@@ -729,6 +756,155 @@ var installTimerCmd = &cobra.Command{
 		}
 		return nil
 	},
+}
+
+// scopeCmd edits the operator's extra off-site scope: host paths outside the
+// durable plane (PVE host config, the backup scripts/units themselves) that
+// ride the same repo. Recorded in the profile config so `install-timer`
+// re-renders the host's script from it — the scope is desired state, not a
+// hand-edited host script.
+var scopeCmd = &cobra.Command{
+	Use:   "scope",
+	Short: "record extra host paths (PVE config, backup scripts/units) in the profile's off-site scope",
+}
+
+var scopeAddCmd = &cobra.Command{
+	Use:   "add <path>... [--exclude <pattern>]...",
+	Short: "add absolute host paths to the off-site scope (re-run `freehold backup install-timer` after)",
+	Args:  cobra.MinimumNArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return editScope(cmd, func(cfg *config.Config) error {
+			for _, p := range args {
+				if !filepath.IsAbs(p) {
+					return fmt.Errorf("%q is not an absolute host path", p)
+				}
+				cfg.Backup.ExtraPaths = appendUnique(cfg.Backup.ExtraPaths, p)
+			}
+			ex, _ := cmd.Flags().GetStringSlice("exclude")
+			for _, e := range ex {
+				if !strings.HasPrefix(e, "/") {
+					return fmt.Errorf("--exclude %q must be an absolute host path or pattern", e)
+				}
+				cfg.Backup.Excludes = appendUnique(cfg.Backup.Excludes, e)
+			}
+			return nil
+		})
+	},
+}
+
+var scopeRmCmd = &cobra.Command{
+	Use:   "rm <path-or-exclude>...",
+	Short: "remove host paths or excludes from the off-site scope (re-run `freehold backup install-timer` after)",
+	Args:  cobra.MinimumNArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return editScope(cmd, func(cfg *config.Config) error {
+			if removeScope(cfg, args) == 0 {
+				return fmt.Errorf("nothing matched %v — no path or exclude removed", args)
+			}
+			return nil
+		})
+	},
+}
+
+// removeScope strips each arg from BOTH the extra paths and the excludes
+// (a path like /etc/pve/priv is recorded as an exclude, not a source) and
+// returns how many args matched. A miss must not report success: an
+// unremovable exclude silently narrows every future restic line.
+func removeScope(cfg *config.Config, args []string) int {
+	removed := 0
+	for _, p := range args {
+		before := len(cfg.Backup.ExtraPaths) + len(cfg.Backup.Excludes)
+		cfg.Backup.ExtraPaths = removeString(cfg.Backup.ExtraPaths, p)
+		cfg.Backup.Excludes = removeString(cfg.Backup.Excludes, p)
+		if len(cfg.Backup.ExtraPaths)+len(cfg.Backup.Excludes) < before {
+			removed++
+		}
+	}
+	return removed
+}
+
+var scopeLsCmd = &cobra.Command{
+	Use:   "ls",
+	Short: "print the recorded extra paths + excludes",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		ok, err := common.NegotiateProfile(cmd, "backup")
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("no tenant profiles — run `freehold login` to add the world's profile first")
+		}
+		path := common.ProfileConfigPath(cmd)
+		cfg, err := config.Load(path)
+		if err != nil {
+			return err
+		}
+		if cfg == nil {
+			return fmt.Errorf("no world recorded at %s", path)
+		}
+		fmt.Println("extra paths:")
+		if len(cfg.Backup.ExtraPaths) == 0 {
+			fmt.Println("  (none)")
+		}
+		for _, p := range cfg.Backup.ExtraPaths {
+			fmt.Println("  " + p)
+		}
+		fmt.Println("excludes:")
+		if len(cfg.Backup.Excludes) == 0 {
+			fmt.Println("  (none)")
+		}
+		for _, e := range cfg.Backup.Excludes {
+			fmt.Println("  " + e)
+		}
+		return nil
+	},
+}
+
+// editScope loads the profile config, applies mutate, and saves. It is local
+// only — the host's timer follows on the next `install-timer`.
+func editScope(cmd *cobra.Command, mutate func(*config.Config) error) error {
+	ok, err := common.NegotiateProfile(cmd, "backup")
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("no tenant profiles — run `freehold login` to add the world's profile first")
+	}
+	path := common.ProfileConfigPath(cmd)
+	cfg, err := config.Load(path)
+	if err != nil {
+		return err
+	}
+	if cfg == nil {
+		return fmt.Errorf("no world recorded at %s", path)
+	}
+	if err := mutate(cfg); err != nil {
+		return err
+	}
+	if err := cfg.Save(path); err != nil {
+		return err
+	}
+	fmt.Printf("recorded backup scope at %s — re-run `freehold backup install-timer` to re-render the host timer\n", path)
+	return nil
+}
+
+func appendUnique(list []string, v string) []string {
+	for _, x := range list {
+		if x == v {
+			return list
+		}
+	}
+	return append(list, v)
+}
+
+func removeString(list []string, v string) []string {
+	out := list[:0]
+	for _, x := range list {
+		if x != v {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 var atRe = regexp.MustCompile(`^\d{1,2}:\d{2}$`)
@@ -817,7 +993,12 @@ func init() {
 	initCmd.Flags().String("env", "", "credentials for the host env file, KEY=VAL,KEY=VAL (e.g. B2_ACCOUNT_ID=…,B2_ACCOUNT_KEY=… / AWS_*)")
 	installTimerCmd.Flags().String("at", "04:00", "the nightly backup time, HH:MM on the host's local clock")
 	installTimerCmd.Flags().String("verify-at", "Sun *-*-* 05:00:00", "the weekly repo-check timer, a systemd OnCalendar expression")
-	backupCmd.AddCommand(initCmd, runCmd, snapshotsCmd, installTimerCmd)
+	for _, c := range []*cobra.Command{scopeCmd, scopeAddCmd, scopeRmCmd, scopeLsCmd} {
+		c.Flags().String("config", config.ConfigPath(), "Config path (default: the active profile's)")
+	}
+	scopeAddCmd.Flags().StringSlice("exclude", nil, "restic --exclude patterns to record (e.g. /etc/pve/priv)")
+	scopeCmd.AddCommand(scopeAddCmd, scopeRmCmd, scopeLsCmd)
+	backupCmd.AddCommand(initCmd, runCmd, snapshotsCmd, installTimerCmd, scopeCmd)
 }
 
 // Command is the cobra command root.go registers.
