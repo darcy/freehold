@@ -436,9 +436,11 @@ func init() {
 }
 
 // runDestroy tears the recorded VPS down (the bill stops now) and clears the
-// profile's pangolin block so the next build repoints the app A records at
-// the home proxy. The CP-side sealed "pangolin" secret and the tunnel unit
-// linger harmlessly; the edge hostname record is printed for the operator.
+// profile's pangolin block so the next build repoints the app, relay, and CP
+// A records at the home proxy (manageDomainDNS at stage 0.5 does relay/cp/portal
+// unconditionally; worldApps restores the apps). The CP-side sealed "pangolin"
+// secret and the tunnel unit linger harmlessly; the edge hostname record is
+// printed for the operator.
 func runDestroy(cfg *config.Config, cfgPath string, yes bool) error {
 	if cfg.PangolinHost == nil || cfg.PangolinHost.ID == "" {
 		fmt.Println("  no pangolin VPS on record — nothing to destroy")
@@ -469,7 +471,7 @@ func runDestroy(cfg *config.Config, cfgPath string, yes bool) error {
 	}
 	fmt.Printf(`
   cleared the profile's pangolin record (the instance %s is gone).
-  `+"`freehold build`"+` now repoints the exposed apps' A records at the home proxy.
+  `+"`freehold build`"+` now repoints the exposed apps', relay's, and CP's A records at the home proxy.
 `, p.ID)
 	if domain != "" {
 		fmt.Printf("  remove the edge hostname record by hand if the build does not: pangolin.%s\n", domain)

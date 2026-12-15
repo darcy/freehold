@@ -638,7 +638,10 @@ func (s *Spec) pangolinPublicPathEnsure(cl *pangolin.Client, siteID int) error {
 	}
 	// The relay host's public A record moves to the VPS (the resource routes
 	// it there); the CP's own relay DIAL is the raw guest IP, so this changes
-	// nothing about how the world reaches its relay.
+	// nothing about how the world reaches its relay. The INVERSE is
+	// manageDomainDNS (stage 0.5 of every build), which points relay/cp/portal
+	// back at the proxy unconditionally — so clearing the pangolin block (or a
+	// --destroy) restores them on the next build without a stage here.
 	if p.DNSIP != "" {
 		provider, env, derr := s.dnsCredFromStore("relay")
 		if derr != nil {

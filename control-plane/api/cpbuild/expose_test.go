@@ -1585,3 +1585,26 @@ func TestWorldAppsRunsForRidersAlone(t *testing.T) {
 		t.Fatalf("the rider's DNS row must ride the build tail: %v", *te.cfBodies)
 	}
 }
+
+// TestManageDomainDNSRepointsRelayCpToProxy proves the inverse of the pangolin
+// public path: stage 0.5 of EVERY build (manageDomainDNS) points relay/cp/portal
+// back at the home proxy, before the pangolin stage runs. So after `freehold
+// pangolin --destroy` or a `[pangolin]` clear, the next build restores relay/cp
+// to the proxy even though worldApps only touches registry apps.
+func TestManageDomainDNSRepointsRelayCpToProxy(t *testing.T) {
+	te := newTestExposer(t, nil, nil)
+	te.spec.Pangolin = nil // the public path is OFF
+
+	if _, err := te.spec.manageDomainDNS(); err != nil {
+		t.Fatal(err)
+	}
+	all := strings.Join(*te.cfBodies, "\n")
+	for _, host := range []string{"relay.librem.example.test", "cp.librem.example.test"} {
+		if !strings.Contains(all, host) {
+			t.Fatalf("manageDomainDNS must repoint %s at the proxy: %v", host, *te.cfBodies)
+		}
+	}
+	if !strings.Contains(all, "192.168.30.5") {
+		t.Fatalf("the repointed records must carry the proxy IP: %v", *te.cfBodies)
+	}
+}
