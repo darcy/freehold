@@ -581,8 +581,9 @@ the `agent_grants` switch
 agent flow gave. The full model — the trust reasoning, the credential handling, the
 resident-runner mode, the retired-name guard — is in `docs/AI.md` ("Runners and secrets").
 
-The same flow has an **MCP plane**. `provision_mcp` registers an MCP server on the
-LiteLLM gateway and grants the named agents its pinned tools — a grant is a
+The same flow has an **MCP plane**. `provision_mcp` (the CPA's tool; the operator drives
+the same provision/grant/retire from the console's MCP tile) registers an MCP server on
+the LiteLLM gateway and grants the named agents its pinned tools — a grant is a
 KEY-PERMISSION write on the agent's MCP-only gateway key (`mcptool-<pod>`, no model
 access), not an exec seat: the capability's tools appear in that agent's `/mcp`
 `tools/list`. The gateway's master key is a second authority, so the build's fleet sweep

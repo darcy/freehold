@@ -286,8 +286,9 @@ action it causes is signed, authorized, and audited by machinery that cannot rea
     `[verified]`/`[UNVERIFIED]`. A retired name is refused to the agent in both directions
     until an operator re-enables it from the console.
 *   **MCP capabilities — tools granted on a key.** The sibling plane to the runner:
-    an MCP server registered on the LiteLLM gateway (`provision_mcp`) plus the named
-    agents' MCP-only keys granted its pinned tools. A grant is a KEY-PERMISSION write
+    an MCP server registered on the LiteLLM gateway (`provision_mcp`, or the console's
+    MCP tile for the operator) plus the named agents' MCP-only keys granted its pinned
+    tools. A grant is a KEY-PERMISSION write
     (the server + tools appear in that agent's `/mcp` `tools/list`), not an exec seat.
     The gateway's master key is a second authority, so the build's fleet sweep
     overwrites every `mcptool-<pod>` key's permissions from CP state on every build,

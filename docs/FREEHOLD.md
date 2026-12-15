@@ -31,12 +31,6 @@ the ordering across all of them is `docs/ROADMAP.md`.
     appliance's repo prompts and remain an explicit operator decision.
 
 **MCP capabilities**
-*   An operator-provisioned MCP capability cannot be re-provisioned through any
-    operator surface — `provision_mcp` is an agent tool, and it refuses a non-operator
-    caller for an operator-origin record — so re-pinning a slotted capability (a new
-    spreadsheet, a new scope) today is a direct CP-record edit. A fresh capability
-    name, provisioned by the CPA, is the clean path; the operator's own re-provision
-    has no verb.
 *   `freehold-mcp-sheets` is Google Sheets-only; the bridge is generic, but a new MCP
     service (a different upstream API) is a new server binary — there is no generic
     "wrap this API as MCP" path yet.

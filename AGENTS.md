@@ -245,7 +245,8 @@ shells (tmux/herdr panes included) via the `freehold` CLI / SSH / doors — the 
 - **The MCP plane is a second capability plane, with the same grant discipline.** An MCP
   capability is a server registered on the LiteLLM gateway plus the named agents' MCP-only
   gateway keys granted its pinned tools (`provision_mcp` / `grant_capability` /
-  `revoke_capability`) — a grant is a KEY-PERMISSION write, not an exec seat. The CP is the
+  `revoke_capability` — the CPA's tools; the operator drives the same surface from the
+  console's MCP tile) — a grant is a KEY-PERMISSION write, not an exec seat. The CP is the
   authority: the build's fleet sweep overwrites every `mcptool-<pod>` key from CP state on
   every build (the gateway master is a second authority; default-deny — a key with no servers
   sees nothing, `require_key_mcp_access_defined`). The broker token is CP-generated and
