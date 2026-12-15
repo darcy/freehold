@@ -143,18 +143,18 @@ type PangolinHostSpec struct {
 // at (the VPS); empty keeps them on the proxy IP (a dev/test world where
 // the tunnel is exercised without moving the public DNS).
 type PangolinCoords struct {
-	Org    string `json:"org"`    // the world's organization id
-	Site   string `json:"site"`   // the newt site's name (the gateway's dial-out identity)
-	Domain string `json:"domain"` // the base domain Pangolin serves (the world domain)
-	DNSIP  string `json:"dns_ip,omitempty"`
+	Org    string `json:"org" toml:"org"`       // the world's organization id
+	Site   string `json:"site" toml:"site"`     // the newt site's name (the gateway's dial-out identity)
+	Domain string `json:"domain" toml:"domain"` // the base domain Pangolin serves (the world domain)
+	DNSIP  string `json:"dns_ip,omitempty" toml:"dns_ip,omitempty"`
 	// Apps is the operator's public-path allowlist: only these registry app
 	// names ride the Pangolin tunnel (empty = every registry app, the
 	// pre-allowlist behaviour). An app not listed keeps its A record on the
 	// proxy and no resource — "we have a public path" is not "expose
 	// everything".
-	Apps []string `json:"apps,omitempty"`
+	Apps []string `json:"apps,omitempty" toml:"apps,omitempty"`
 	// Relay exposes the relay community host through the public path, UNGATED:
 	// Buzz clients authenticate with their own Nostr keys and cannot do a
 	// browser SSO, so SSO on the relay host would break every client.
-	Relay bool `json:"relay,omitempty"`
+	Relay bool `json:"relay,omitempty" toml:"relay,omitempty"`
 }
