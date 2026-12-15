@@ -146,8 +146,9 @@ The gateway has TWO shapes, one per substrate:
     app's vhost), not the raw app — so the member gate runs: the vhost's `forward_auth`
     carries the edge's shared token + the original client address, and `/auth/verify`
     trusts Pangolin's `Remote-User` pubkey only from the gateway (the only client that
-    reaches the vhost through the tunnel), re-checking the app's relay channel per
-    request — removal revokes immediately, without a session expiry. A LAN client
+    reaches the vhost through the tunnel), re-checking the app's relay channel on a
+    short TTL — removal lands within it (10 minutes; up to 24 hours only while the
+    relay is down), never a Pangolin session expiry. A LAN client
     reaches the vhost directly and keeps the cookie gate. The relay host rides the
     tunnel UNGATED (Buzz clients authenticate with their own keys; a browser SSO would
     break every websocket). The `oidc` client record is sealed to the console identity
