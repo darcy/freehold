@@ -1608,3 +1608,101 @@ func TestManageDomainDNSRepointsRelayCpToProxy(t *testing.T) {
 		t.Fatalf("the repointed records must carry the proxy IP: %v", *te.cfBodies)
 	}
 }
+
+// TestWorldAppsHoistsThePangolinWorldPath proves the world-level public path
+// comes up on a BUILD even with zero public riders: here every registry app is
+// allowlisted OUT (so pangolinEnsure returns before any dial for each), yet the
+// tunnel, the Newt site, the OIDC IdP, and the ungated relay/CP legs still run.
+// Without the hoist, an all-LAN (or all-excluded) world silently got no path.
+func TestWorldAppsHoistsThePangolinWorldPath(t *testing.T) {
+	family := "3fa85f64-5717-4562-b3fc-2c963f66afa6"
+	homelab := strings.Repeat("b", 64)
+	var calls []string
+	var te *testExposer
+	pang := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if te == nil || te.sawTunnel == nil || !*te.sawTunnel {
+			w.WriteHeader(500)
+			_, _ = w.Write([]byte(`{"success":false,"error":true,"message":"the tunnel must assert before any dial"}`))
+			return
+		}
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/org/freehold/sites":
+			_, _ = w.Write([]byte(`{"success":true,"error":false,"data":{"sites":[{"siteId":3,"name":"librem","type":"newt"}]}}`))
+		case "/v1/org/freehold/domains":
+			_, _ = w.Write([]byte(`{"success":true,"error":false,"data":{"domains":[{"domainId":"domain1","baseDomain":"librem.example.test","verified":true}]}}`))
+		case "/v1/org/freehold/resources":
+			_, _ = w.Write([]byte(`{"success":true,"error":false,"data":{"resources":[]}}`))
+		case "/v1/org/freehold/resource":
+			_, _ = w.Write([]byte(`{"success":true,"error":false,"data":{"resourceId":7,"name":"relay","subdomain":"relay","fullDomain":"relay.librem.example.test","domainId":"domain1"}}`))
+		case "/v1/org/freehold/roles":
+			_, _ = w.Write([]byte(`{"success":true,"error":false,"data":{"roles":[]}}`))
+		case "/v1/org/freehold/role":
+			_, _ = w.Write([]byte(`{"success":true,"error":false,"data":{"roleId":5,"name":"family"}}`))
+		case "/v1/idp":
+			_, _ = w.Write([]byte(`{"success":true,"error":false,"data":{"idps":[]}}`))
+		case "/v1/idp/oidc":
+			_, _ = w.Write([]byte(`{"success":true,"error":false,"data":{"idpId":11,"redirectUrl":"https://pangolin.librem.example.test/auth/idp/11/oidc/callback"}}`))
+		case "/v1/idp/11/org/freehold":
+			_, _ = w.Write([]byte(`{"success":true,"error":false,"data":{}}`))
+		case "/v1/idp/11/oidc":
+			_, _ = w.Write([]byte(`{"success":true,"error":false,"data":{}}`))
+		case "/v1/resource-policy/7/access-control":
+			_, _ = w.Write([]byte(`{"success":true,"error":false,"data":{}}`))
+		case "/v1/resource/7":
+			_, _ = w.Write([]byte(`{"success":true,"error":false,"data":null}`))
+		case "/v1/resource/7/targets":
+			_, _ = w.Write([]byte(`{"success":true,"error":false,"data":{"targets":[]}}`))
+		case "/v1/resource/7/target":
+			_, _ = w.Write([]byte(`{"success":true,"error":false,"data":{"targetId":1}}`))
+		default:
+			w.WriteHeader(404)
+			_, _ = w.Write([]byte(`{"success":false,"error":true,"message":"no such route"}`))
+		}
+	}))
+	defer pang.Close()
+
+	te = newTestExposer(t, []relayChannel{{family, "family"}},
+		[]memberEvent{{channelID: family, pubkey: homelab, kind: wire.PutUser, ts: 100}})
+	// One family app, but the allowlist names a DIFFERENT app: nothing rides.
+	if err := te.apps.Expose(agenttools.AppRecord{
+		Name: "yuvomi", FQDN: "yuvomi.librem.example.test", Target: "10.78.0.13:31400",
+		Visibility: agenttools.VisibilityFamily, Auth: agenttools.AuthGate,
+		Group: family, Owner: te.spec.Audience, Requester: homelab,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	te.spec.Pangolin = &config.PangolinCoords{
+		Org: "freehold", Site: "librem", Domain: "librem.example.test",
+		DNSIP: "203.0.113.9", Apps: []string{"some-other-app"}, Relay: true,
+	}
+	te.sealPangolinCreds(t, pang.URL, "yi5o.thesecret")
+	te.sealNewtIdentity(t, "noo1", "thesek")
+
+	report, err := te.spec.worldApps()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(report, "FAILED") {
+		t.Fatalf("the world path must come up cleanly with zero riders: %s", report)
+	}
+	// The world-level ensure ran: the tunnel unit, the Newt site, the IdP.
+	if !strings.Contains(strings.Join(te.cmds, "\n"), "pangolin-tunnel.service") {
+		t.Fatalf("the tunnel stage must run with zero riders: %.400s", strings.Join(te.cmds, "\n"))
+	}
+	joined := strings.Join(calls, "\n")
+	for _, want := range []string{
+		"GET /v1/org/freehold/sites", // the Newt site ensured
+		"PUT /v1/org/freehold/role",  // the family role
+		"PUT /v1/idp/oidc",           // the CP's OIDC IdP
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("the world path must run with zero riders; missing %q in:\n%s", want, joined)
+		}
+	}
+	// relay:true means the ungated relay + CP legs run too (no rider needed).
+	if !strings.Contains(joined, "PUT /v1/org/freehold/resource") {
+		t.Fatalf("the relay/CP resource legs must run with relay:true and zero riders:\n%s", joined)
+	}
+}

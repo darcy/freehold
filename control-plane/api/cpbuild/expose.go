@@ -470,18 +470,16 @@ func (s *Spec) pangolinCreds() (base, key, endpoint string, err error) {
 	return env["PANGOLIN_BASE"], env["PANGOLIN_KEY"], env["PANGOLIN_ENDPOINT"], nil
 }
 
-// pangolinEnsure puts one app behind the world's Pangolin public path
-// (docs/NETWORK.md): the gateway's Newt site ensured, the resource found or
-// created (subdomain on the base domain, mode http — the per-host cert is
-// Pangolin's Traefik's business, HTTP-01), and the target pointed at the
-// app's freehold-subnet address, reachable from the gateway where Newt
-// dials out. LAN-visibility records are skipped — their point is that the
-// name resolves only inside the world; a public Pangolin resource would
-// contradict it. A freshly created site's one-time Newt secret is sealed to
-// the console identity immediately (world-secrets/pangolin-newt.json — the
-// gateway stage opens it; losing it burns the identity). Idempotent — the
-// expose verb and the build tail both call it.
-func (s *Spec) pangolinEnsure(rec agenttools.AppRecord) error {
+// pangolinWorldEnsure asserts the WORLD-LEVEL half of the public path ONCE per
+// build, independent of whether any app rides it: the edge hostname record, the
+// CP's tunnel unit, the gateway's Newt site, and pangolinPublicPathEnsure (the
+// OIDC IdP + the ungated relay/CP legs). Without this, a world whose apps are
+// all LAN (or allowlisted out) would silently get no public path at all, while
+// docs/NETWORK.md promises relay/cp ride the tunnel whenever the path is on.
+func (s *Spec) pangolinWorldEnsure() error {
+	if s.worldPathAsserted {
+		return nil
+	}
 	p := s.Pangolin
 	if p == nil || p.Org == "" || p.Site == "" || p.Domain == "" {
 		return fmt.Errorf("pangolin: the world coords lack the pangolin public path (org/site/domain)")
@@ -492,12 +490,6 @@ func (s *Spec) pangolinEnsure(rec agenttools.AppRecord) error {
 	// breakage (the visited name has no route on Pangolin's edge).
 	if base := config.EffectiveWorldDomain(s.CpHost, s.WorldDomainOverride); p.Domain != base {
 		return fmt.Errorf("pangolin: the recorded base domain %q does not match the world's own domain %q — update the pangolin coords to the override", p.Domain, base)
-	}
-	if rec.Visibility == agenttools.VisibilityLAN {
-		return nil
-	}
-	if !s.pangolinRides(rec.Name) {
-		return nil
 	}
 	if err := s.pangolinHostDNSEnsure(); err != nil {
 		return err
@@ -510,7 +502,7 @@ func (s *Spec) pangolinEnsure(rec agenttools.AppRecord) error {
 		return fmt.Errorf("pangolin: the world has no gateway — the Newt tunnel client has nowhere to run (the pangolin public path needs one)")
 	}
 	// The tunnel FIRST: the client's base is the CP's loopback — the
-	// forward unit is what makes that address mean the VPS. Dailing
+	// forward unit is what makes that address mean the VPS. Dialing
 	// before the unit exists deadlocks every retry.
 	if err := s.ensurePangolinTunnel(); err != nil {
 		return fmt.Errorf("pangolin: the CP tunnel stage: %w", err)
@@ -531,11 +523,53 @@ func (s *Spec) pangolinEnsure(rec agenttools.AppRecord) error {
 	if err := s.pangolinPublicPathEnsure(cl, site.SiteID); err != nil {
 		return err
 	}
+	s.pangolinSiteID = site.SiteID
+	s.worldPathAsserted = true
+	return nil
+}
+
+// pangolinEnsure puts one app behind the world's Pangolin public path
+// (docs/NETWORK.md): the world-level half (pangolinWorldEnsure) comes up once,
+// then the resource is found or created (subdomain on the base domain, mode
+// http — the per-host cert is Pangolin's Traefik's business, HTTP-01), and the
+// target pointed at the app's freehold-subnet address, reachable from the
+// gateway where Newt dials out. LAN-visibility records are skipped BEFORE any
+// pangolin dial — their point is that the name resolves only inside the world;
+// a public Pangolin resource would contradict it. Idempotent — the expose verb
+// and the build tail both call it.
+func (s *Spec) pangolinEnsure(rec agenttools.AppRecord) error {
+	p := s.Pangolin
+	if p == nil || p.Org == "" || p.Site == "" || p.Domain == "" {
+		return fmt.Errorf("pangolin: the world coords lack the pangolin public path (org/site/domain)")
+	}
+	// The Pangolin base domain and the world's own domain MUST agree: the app
+	// A record (appDNSEnsure) points the effective-derived name at the VPS,
+	// and the resource must route that same name — a divergence is silent
+	// breakage (the visited name has no route on Pangolin's edge).
+	if base := config.EffectiveWorldDomain(s.CpHost, s.WorldDomainOverride); p.Domain != base {
+		return fmt.Errorf("pangolin: the recorded base domain %q does not match the world's own domain %q — update the pangolin coords to the override", p.Domain, base)
+	}
+	if rec.Visibility == agenttools.VisibilityLAN {
+		return nil
+	}
+	if !s.pangolinRides(rec.Name) {
+		return nil
+	}
+	// The world-level half (tunnel, site, IdP, relay/CP legs) comes up once —
+	// here on a direct expose, or already asserted by worldApps on a build.
+	if err := s.pangolinWorldEnsure(); err != nil {
+		return err
+	}
+	base, key, _, err := s.pangolinCreds()
+	if err != nil {
+		return err
+	}
+	cl := &pangolin.Client{Base: base, Key: key}
 	domainID, err := cl.EnsureDomain(context.Background(), p.Org, p.Domain)
 	if err != nil {
 		return err
 	}
-	res, created, err := cl.EnsureResource(context.Background(), p.Org, site.SiteID, rec.Name, domainID, p.Domain)
+	res, created, err := cl.EnsureResource(context.Background(), p.Org, s.pangolinSiteID, rec.Name, domainID, p.Domain)
 	if err != nil {
 		return fmt.Errorf("pangolin: resource %s: %w", rec.Name, err)
 	}
@@ -558,7 +592,7 @@ func (s *Spec) pangolinEnsure(rec agenttools.AppRecord) error {
 	}
 	// https to the home edge; Newt (on the gateway) forwards to the k3s node.
 	// The vhost's SNI/Host is the app's own name (tlsServerName above).
-	if err := cl.SetTargetIfDiffers(context.Background(), res.ResourceID, site.SiteID, s.k3sIP(), 443, "https"); err != nil {
+	if err := cl.SetTargetIfDiffers(context.Background(), res.ResourceID, s.pangolinSiteID, s.k3sIP(), 443, "https"); err != nil {
 		return fmt.Errorf("pangolin: target %s: %w", rec.Name, err)
 	}
 	if created {
@@ -1200,6 +1234,7 @@ rm -f /tmp/fh-caddyfile
 func (s *Spec) worldApps() (string, error) {
 	s.newtAsserted = false       // a fresh build re-asserts the dial-out leg
 	s.publicPathAsserted = false // ... and the world-level SSO stages
+	s.worldPathAsserted = false  // ... and the tunnel/site/relay/CP legs
 	if s.Apps == nil {
 		return "", nil
 	}
@@ -1207,14 +1242,26 @@ func (s *Spec) worldApps() (string, error) {
 		return "", fmt.Errorf("apps registry reload: %w", err)
 	}
 	records := s.Apps.List()
+	var failed []string
+	failedNames := map[string]bool{}
+	// The world-level public path comes up whenever the pangolin block is on,
+	// independent of whether any app rides it: a world whose apps are all LAN
+	// (or allowlisted out) still needs its tunnel, IdP, and the ungated relay/
+	// CP legs. Reported loudly, never silent.
+	if s.Pangolin != nil {
+		if err := s.pangolinWorldEnsure(); err != nil {
+			failed = append(failed, "pangolin public path: "+err.Error())
+		}
+	}
 	// Riders alone carry the tail on a registry-less world: their DNS, the
 	// shared wildcard, and the edge render must still run, or the operator's
 	// pins are fully inert while the build reports success.
 	if len(records) == 0 && len(s.EdgeApps) == 0 {
+		if len(failed) > 0 {
+			return fmt.Sprintf("apps reconciled (0; FAILED: %s)", strings.Join(failed, "; ")), nil
+		}
 		return "", nil
 	}
-	var failed []string
-	failedNames := map[string]bool{}
 	for _, rec := range records {
 		recordFailed := false
 		if s.Pangolin != nil {
@@ -1275,7 +1322,8 @@ func (s *Spec) worldApps() (string, error) {
 // re-ensure, and the report names which legs landed — never a silent half.
 func BuildExposeAppFn(spec *Spec, apps *agenttools.AppsStore, consoleSecret []byte) func(agent.ExposeArgs) (string, error) {
 	return func(args agent.ExposeArgs) (string, error) {
-		spec.newtAsserted = false // a fresh expose re-asserts the dial-out leg
+		spec.newtAsserted = false      // a fresh expose re-asserts the dial-out leg
+		spec.worldPathAsserted = false // ... and the tunnel/site/relay/CP legs
 		if spec.CpHost == "" || spec.CpIP == "" || spec.RelayHost == "" || spec.RelayIP == "" || spec.ProxyIP == "" || spec.K3sVmid == 0 {
 			return "", fmt.Errorf("expose: the world coords are missing (relay/cp host+ip, proxy ip, k3s vmid) — exposure is world machinery")
 		}

@@ -180,6 +180,15 @@ type Spec struct {
 	idpID        int
 	familyRoleID int
 
+	// worldPathAsserted: the world-level Pangolin path (the CP tunnel unit,
+	// the gateway's Newt site, the edge hostname record, and
+	// pangolinPublicPathEnsure) ran once this build — independent of whether
+	// any app rides it (a world with zero public riders still gets it).
+	worldPathAsserted bool
+	// pangolinSiteID: the Newt site id pangolinWorldEnsure ensured — the
+	// per-app resource targets it (set once, reused per app).
+	pangolinSiteID int
+
 	// seq: the tests' monotonic event counter (the exec-command ordering
 	// pins against the API call order). nil in production.
 	seq *int

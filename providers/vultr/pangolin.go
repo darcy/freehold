@@ -23,8 +23,8 @@ import (
 // The compose's API ports (3000/3001/3003) bind 127.0.0.1 on the VPS: the
 // world's CP reaches the integration API through an SSH forward (the
 // CP-minted tunnel key), never through the public NIC — the Bearer key
-// never rides cleartext internet. Only 80/443 (the edge) and 51820/udp
-// (the Newt WireGuard listener) publish on the public NIC; the API ports
+// never rides cleartext internet. Only 80/443 (the edge) and 51820/21820/udp
+// (the Newt WireGuard listeners) publish on the public NIC; the API ports
 // are loopback-bound.
 
 // PangolinInstallScript turns the fresh Debian instance into the world's
