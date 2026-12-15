@@ -112,7 +112,9 @@ The gateway has TWO shapes, one per substrate:
     routes exposed apps through a Pangolin VPS's tunnel instead of pointing public DNS at
     home: the app A records point at the VPS (`dns_ip`) — the home IP appears in no public
     DNS and nothing at home accepts unsolicited traffic (Newt dials OUT from the gateway);
-    relay/cp keep the direct Caddy edge, and the apps' LAN surface rides it unchanged.
+    relay/cp ride the tunnel ungated too when the public path is on — the CP host
+    unconditionally, the relay host when `relay` is set — and only their LAN surface
+    stays direct, unchanged.
     The verbs drive Pangolin's REST integration server (verified against 1.24.0 — Pangolin
     generates its Traefik config from its own DB, so a file-provider door would fight it):
     a Bearer root key sealed to the console identity (`world-secrets/pangolin.json`)

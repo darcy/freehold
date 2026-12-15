@@ -24,7 +24,8 @@ import (
 // world's CP reaches the integration API through an SSH forward (the
 // CP-minted tunnel key), never through the public NIC — the Bearer key
 // never rides cleartext internet. Only 80/443 (the edge) and 51820/udp
-// (the Newt WireGuard listener) publish.
+// (the Newt WireGuard listener) publish on the public NIC; the API ports
+// are loopback-bound.
 
 // PangolinInstallScript turns the fresh Debian instance into the world's
 // Pangolin edge: docker, the three-container stack (pangolin + gerbil +
