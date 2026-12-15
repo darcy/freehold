@@ -165,7 +165,8 @@ func TestShipScriptRoundTrip(t *testing.T) {
 // deploy — run it (real sh + awk) against a faithful copy of the bundle's
 // compose.yml and assert the exact shape: the minio service becomes rustfs
 // under the SAME service name, minio-init and the relay are untouched, the
-// new volume is declared, and a re-run is a no-op.
+// new volume is declared, redis gains its AOF self-heal entrypoint, and a
+// re-run is a no-op.
 func TestComposePatchScriptOnBundleFixture(t *testing.T) {
 	dir := t.TempDir()
 	compose := filepath.Join(dir, "deploy", "compose")
@@ -208,10 +209,21 @@ func TestComposePatchScriptOnBundleFixture(t *testing.T) {
 		"condition: service_completed_successfully", // the relay's depends_on holds
 		"buzz-minio-data:",                          // the old volume stays declared
 		"ghcr.io/block/buzz:main",                   // the relay service is untouched
+		// The redis self-heal: the fix rides ABOVE the original command (which
+		// survives verbatim, compose-time interpolation included), and lands
+		// exactly once — a second entrypoint line would shadow the first.
+		// The $$ spellings are the compose escapes; compose hands the runtime
+		// shell a single $.
+		"exec /usr/local/bin/docker-entrypoint.sh \\\"$$@\\\"",
+		"--appendonly\", \"yes",
+		"    image: redis:7-alpine",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("patched compose missing %q:\n%s", want, s)
 		}
+	}
+	if n := strings.Count(s, "redis-check-aof"); n != 1 {
+		t.Errorf("redis self-heal must appear exactly once (one entrypoint, no double-patch), got %d:\n%s", n, s)
 	}
 	for _, banned := range []string{
 		"pgsty/silo",              // the old engine is fully replaced
