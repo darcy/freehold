@@ -793,17 +793,34 @@ var scopeAddCmd = &cobra.Command{
 }
 
 var scopeRmCmd = &cobra.Command{
-	Use:   "rm <path>...",
-	Short: "remove host paths from the off-site scope (re-run `freehold backup install-timer` after)",
+	Use:   "rm <path-or-exclude>...",
+	Short: "remove host paths or excludes from the off-site scope (re-run `freehold backup install-timer` after)",
 	Args:  cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return editScope(cmd, func(cfg *config.Config) error {
-			for _, p := range args {
-				cfg.Backup.ExtraPaths = removeString(cfg.Backup.ExtraPaths, p)
+			if removeScope(cfg, args) == 0 {
+				return fmt.Errorf("nothing matched %v — no path or exclude removed", args)
 			}
 			return nil
 		})
 	},
+}
+
+// removeScope strips each arg from BOTH the extra paths and the excludes
+// (a path like /etc/pve/priv is recorded as an exclude, not a source) and
+// returns how many args matched. A miss must not report success: an
+// unremovable exclude silently narrows every future restic line.
+func removeScope(cfg *config.Config, args []string) int {
+	removed := 0
+	for _, p := range args {
+		before := len(cfg.Backup.ExtraPaths) + len(cfg.Backup.Excludes)
+		cfg.Backup.ExtraPaths = removeString(cfg.Backup.ExtraPaths, p)
+		cfg.Backup.Excludes = removeString(cfg.Backup.Excludes, p)
+		if len(cfg.Backup.ExtraPaths)+len(cfg.Backup.Excludes) < before {
+			removed++
+		}
+	}
+	return removed
 }
 
 var scopeLsCmd = &cobra.Command{

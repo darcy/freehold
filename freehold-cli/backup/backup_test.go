@@ -285,6 +285,32 @@ func TestScopeHelpers(t *testing.T) {
 	}
 }
 
+// TestRemoveScopeStripsPathsAndExcludes: `scope rm` must remove an exclude
+// too (a path like /etc/pve/priv is an exclude, not a source) and report a
+// miss rather than a silent success — an unremovable exclude narrows every
+// future restic line.
+func TestRemoveScopeStripsPathsAndExcludes(t *testing.T) {
+	cfg := &config.Config{Backup: config.BackupSpec{
+		ExtraPaths: []string{"/etc/pve", "/srv/nobackup/freehold-backup.sh"},
+		Excludes:   []string{"/etc/pve/priv", "/srv/data"},
+	}}
+	if got := removeScope(cfg, []string{"/etc/pve/priv"}); got != 1 {
+		t.Fatalf("exclude removal matched %d, want 1", got)
+	}
+	if len(cfg.Backup.Excludes) != 1 || cfg.Backup.Excludes[0] != "/srv/data" {
+		t.Fatalf("exclude not removed: %+v", cfg.Backup.Excludes)
+	}
+	if got := removeScope(cfg, []string{"/etc/pve", "/srv/data"}); got != 2 {
+		t.Fatalf("path+exclude removal matched %d, want 2", got)
+	}
+	if len(cfg.Backup.ExtraPaths) != 1 || len(cfg.Backup.Excludes) != 0 {
+		t.Fatalf("remaining scope wrong: %+v", cfg.Backup)
+	}
+	if got := removeScope(cfg, []string{"/missing"}); got != 0 {
+		t.Fatalf("a miss must return 0, got %d", got)
+	}
+}
+
 // TestSettleRefusesNoRepoWhenHostHoldsKey pins the data-loss guard: "no repo
 // at this URI" is also the typo'd-URI / unreachable-backend verdict, and the
 // host's file may be the only surviving copy of the real key — both
