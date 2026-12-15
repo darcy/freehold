@@ -222,6 +222,69 @@ func TestBackupArgsExcludeDriverDirs(t *testing.T) {
 	}
 }
 
+// TestBackupArgsIncludesExtraHostScope: the operator's extra paths (PVE host
+// config, the backup scripts/units) ride the same repo, with their excludes —
+// and the repo's own key/backend creds are ALWAYS excluded, whatever the
+// operator recorded.
+func TestBackupArgsIncludesExtraHostScope(t *testing.T) {
+	cfg := &config.Config{Name: "casaq", Plane: config.PlaneSpec{
+		Mounts: map[string][]config.PlaneMount{
+			"cp": {{Source: "/plane/cp", GuestPath: "/srv/data/cp"}},
+		},
+	}, Backup: config.BackupSpec{
+		ExtraPaths: []string{"/etc/pve", "/srv/nobackup/freehold-backup.sh"},
+		Excludes:   []string{"/etc/pve/priv"},
+	}}
+	got, err := BackupArgs(cfg)
+	if err != nil {
+		t.Fatalf("backup args: %v", err)
+	}
+	for _, want := range []string{
+		"/etc/pve",
+		"/srv/nobackup/freehold-backup.sh",
+		"--exclude /etc/pve/priv",
+		"--exclude " + hostPasswordFile,
+		"--exclude " + hostEnvFile,
+		"--exclude " + hostProbeFile,
+		"--tag freehold", "--tag casaq",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %q", want, got)
+		}
+	}
+}
+
+// TestBackupArgsExtraPathsOnly: a world with no recorded plane mounts but a
+// host-config scope is still a valid backup (the host config is the point).
+func TestBackupArgsExtraPathsOnly(t *testing.T) {
+	cfg := &config.Config{Name: "w", Backup: config.BackupSpec{ExtraPaths: []string{"/etc/pve"}}}
+	got, err := BackupArgs(cfg)
+	if err != nil {
+		t.Fatalf("extra-path-only scope must be valid: %v", err)
+	}
+	if !strings.Contains(got, "/etc/pve") || !strings.Contains(got, "--tag w") {
+		t.Errorf("extra-path-only args wrong: %q", got)
+	}
+}
+
+// TestScopeHelpers: add/remove dedupe and preserve order (the config list is
+// the desired scope; duplicate entries would make the timer's restic line
+// noisy).
+func TestScopeHelpers(t *testing.T) {
+	list := appendUnique([]string{"/a"}, "/b")
+	list = appendUnique(list, "/a")
+	if strings.Join(list, ",") != "/a,/b" {
+		t.Fatalf("appendUnique: %v", list)
+	}
+	list = removeString(list, "/a")
+	if strings.Join(list, ",") != "/b" {
+		t.Fatalf("removeString: %v", list)
+	}
+	if got := removeString(list, "/missing"); strings.Join(got, ",") != "/b" {
+		t.Fatalf("remove missing changed the list: %v", got)
+	}
+}
+
 // TestSettleRefusesNoRepoWhenHostHoldsKey pins the data-loss guard: "no repo
 // at this URI" is also the typo'd-URI / unreachable-backend verdict, and the
 // host's file may be the only surviving copy of the real key — both

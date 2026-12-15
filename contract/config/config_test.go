@@ -22,6 +22,27 @@ func TestHostAccessModeRoundTrip(t *testing.T) {
 	}
 }
 
+// TestBackupScopeRoundTrip: the operator's extra host paths + excludes persist
+// through the TOML profile config, so `install-timer` renders the same scope
+// on a re-run.
+func TestBackupScopeRoundTrip(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.toml")
+	c := &Config{Backup: BackupSpec{
+		ExtraPaths: []string{"/etc/pve", "/srv/nobackup/freehold-backup.sh"},
+		Excludes:   []string{"/etc/pve/priv"},
+	}}
+	if err := c.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(p)
+	if err != nil || got == nil {
+		t.Fatalf("load: %v", err)
+	}
+	if len(got.Backup.ExtraPaths) != 2 || got.Backup.ExtraPaths[0] != "/etc/pve" || got.Backup.Excludes[0] != "/etc/pve/priv" {
+		t.Fatalf("round-trip lost the backup scope: %+v", got.Backup)
+	}
+}
+
 // TestStripCIDR covers the recorded-ip CIDR strip (the config records ips
 // as "1.2.3.4/24"; every URL built from them must drop the prefix).
 func TestStripCIDR(t *testing.T) {
@@ -79,8 +100,8 @@ func TestResolveTarget(t *testing.T) {
 		{"relay", "192.168.30.230"},
 		{"cp", "192.168.30.214"},
 		{"proxy", "192.168.30.7"},
-		{"k3s", ""},       // k3s sits behind the proxy; no own record
-		{"bogus", ""},     // unknown role => no target
+		{"k3s", ""},   // k3s sits behind the proxy; no own record
+		{"bogus", ""}, // unknown role => no target
 		{"unknown", ""},
 	}
 	for _, c := range cases {

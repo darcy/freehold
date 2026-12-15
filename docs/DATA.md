@@ -50,6 +50,16 @@ rests on keeping the two halves on separate volumes.
     same guarded commands as the operator (a rollback survives its own guest's stop via a
     detached host-side script). All three backup-family verbs take `--ssh-key` for that
     path (default from the box: the DOOR_SPEC key).
+*   **The PVE half rides the same repo; the TrueNAS payloads ride their own.**
+    `freehold backup scope add` records extra host paths in the profile config —
+    PVE's `/etc/pve`, `/etc/network/interfaces`, `/etc/fstab`, the backup
+    scripts and systemd units — and `BackupArgs` includes them, so
+    `install-timer` re-renders the host's scope from desired state, never a
+    hand-edited script. The repo's own password + backend credentials are
+    always excluded (they unlock the repo and must live outside it). Files on
+    TrueNAS (photos, docs, media, nextcloud files) are covered by the NAS's own
+    off-site pipeline, not by the host restic; the host restic owns the PVE
+    half — the durable plane + the configs/scripts/units that describe it.
 *   **The off-site leg keeps a host-side timer, rendered from the verb.**
     `freehold backup install-timer` writes `/srv/nobackup/freehold-backup{,-verify}.sh`
     plus four systemd units to the PVE host, embedding the exact restic line `backup run`
@@ -88,8 +98,10 @@ rests on keeping the two halves on separate volumes.
     runbook yet.
 *   The "back this up?" check-in has no trigger yet (`docs/FREEHOLD.md`).
 *   A host rebuild wipes `/srv/nobackup` — the timers and credential files go with it.
-    The box's profile copy survives, so `backup init` (adopt) or `install-timer`
-    re-lands them, but nothing automates that yet.
+    The host-config scope now carries the scripts + units (restore them from the
+    repo); the restic password + backend env are deliberately outside the repo, so
+    `backup init` (adopt) re-lands them from the box's copy. Still operator-driven:
+    nothing automates the post-rebuild `backup init`/`install-timer` yet.
 
 ## Future
 
