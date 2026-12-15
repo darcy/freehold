@@ -37,6 +37,12 @@ resource "kubernetes_manifest" "browser_token_secret" {
 
 resource "kubernetes_manifest" "browser_deploy" {
   depends_on = [kubernetes_manifest.browser_token_secret]
+  # The live pool's readinessProbe was patched in place (the CDP round-trip
+  # fix); without force_conflicts that kubectl-patch's field ownership blocks
+  # every apply with a field-manager conflict. Force terraform to own it.
+  field_manager {
+    force_conflicts = true
+  }
   manifest = {
     apiVersion = "apps/v1"
     kind       = "Deployment"
@@ -69,14 +75,19 @@ resource "kubernetes_manifest" "browser_deploy" {
               limits   = { memory = "3Gi" }
             }
             readinessProbe = {
-              # TCP, not HTTP: browserless v2 auth-protects every route (the
-              # TOKEN), and a probe cannot carry the credential — an httpGet
-              # would 401 forever. The REAL health signal is the door's verify
-              # arm (GET /meta bearer 200), which knows the token.
-              tcpSocket = { port = 3000 }
-              periodSeconds       = 10
-              failureThreshold    = 12
+              # CDP round-trip, not TCP/HTTP: browserless v2 auth-protects
+              # every route (the TOKEN), and a bare TCP check false-greens a
+              # wedged browser (the browser-pool doctrine: only a real
+              # create→attach→evaluate round-trip is an honest check). The
+              # probe runs in the container with the same TOKEN env.
+              exec = {
+                command = ["/bin/sh", "-c", "node -e 'const W=require(\"ws\"),t=process.env.TOKEN;let tid=null;const w=new W(\"ws://127.0.0.1:3000/?token=\"+t);const die=setTimeout(()=>process.exit(1),8000);w.on(\"open\",()=>w.send(JSON.stringify({id:1,method:\"Target.createTarget\",params:{url:\"about:blank\"}})));w.on(\"message\",m=>{try{const j=JSON.parse(m); if(j.id===1&&j.result&&j.result.targetId){tid=j.result.targetId;w.send(JSON.stringify({id:2,method:\"Target.attachToTarget\",params:{targetId:tid,flatten:true}}));} else if(j.id===2&&j.result&&j.result.sessionId){w.send(JSON.stringify({id:3,method:\"Runtime.evaluate\",params:{expression:\"1+1\"},sessionId:j.result.sessionId}));} else if(j.id===3&&j.result&&j.result.result&&j.result.result.value===2){if(tid)w.send(JSON.stringify({id:4,method:\"Target.closeTarget\",params:{targetId:tid}}));setTimeout(()=>process.exit(0),250);} else if([1,2,3].includes(j.id))process.exit(1);}catch(e){}});'"]
+              }
+              periodSeconds       = 30
+              failureThreshold    = 2
               initialDelaySeconds = 15
+              successThreshold    = 1
+              timeoutSeconds      = 8
             }
           }]
         }
