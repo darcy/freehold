@@ -130,6 +130,33 @@ func TestPinLitellmTf(t *testing.T) {
 	}
 }
 
+// TestPinBrowserTf pins the browser pool's readiness probe as a CDP
+// round-trip (the browser-pool doctrine: TCP/HTTP false-greens a wedged
+// browser) and force_conflicts so a live kubectl-patch's field ownership
+// cannot block every terraform apply.
+func TestPinBrowserTf(t *testing.T) {
+	s, err := readTf(t, "browser.tf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"force_conflicts = true",
+		"Target.createTarget", // the CDP round-trip, not a TCP/HTTP check
+		"Runtime.evaluate",
+		"failureThreshold    = 2",
+		"periodSeconds       = 30",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("browser.tf missing %q", want)
+		}
+	}
+	for _, forbidden := range []string{"tcpSocket", "httpGet"} {
+		if strings.Contains(s, forbidden) {
+			t.Errorf("browser.tf must not probe with %s (a wedged browser false-greens)", forbidden)
+		}
+	}
+}
+
 // TestPinPostgresTf pins postgres.tf: durable local-path PVC + postgres password
 // as a VARIABLE (never a literal), declaratively via kubernetes_manifest.
 func TestPinPostgresTf(t *testing.T) {
