@@ -412,3 +412,43 @@ func TestAgentProfilePublishAndMatch(t *testing.T) {
 		t.Fatal("a non-kind-0 attestation must force a republish")
 	}
 }
+
+// TestChannelMembersAuthOneQuery: the whole channel's membership resolves in
+// ONE relay query — newest kind-9000/9001 per member decides (the same rule
+// IsMemberAuth applies per member), instead of a query per member.
+func TestChannelMembersAuthOneQuery(t *testing.T) {
+	secret := mustSecret(t, 9)
+	alice, bob, carol := strRepeat("a", 64), strRepeat("b", 64), strRepeat("c", 64)
+	ev := func(kind int, ts int, member string) map[string]interface{} {
+		return map[string]interface{}{
+			"kind":       float64(kind),
+			"created_at": float64(ts),
+			"tags":       []interface{}{[]interface{}{"h", "chan"}, []interface{}{"p", member}},
+		}
+	}
+	events := []map[string]interface{}{
+		ev(wire.PutUser, 1, alice),
+		ev(wire.PutUser, 1, bob),
+		ev(wire.RemoveUser, 5, bob),
+		ev(wire.PutUser, 1, carol),
+		ev(wire.RemoveUser, 5, carol),
+		ev(wire.PutUser, 6, carol), // re-added after the remove → member
+	}
+	var queries int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries++
+		_ = json.NewEncoder(w).Encode(events)
+	}))
+	defer srv.Close()
+
+	members, err := ChannelMembersAuth(srv.URL, srv.URL, secret, "chan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if queries != 1 {
+		t.Fatalf("want ONE query for the whole roster, got %d", queries)
+	}
+	if !members[alice] || members[bob] || !members[carol] {
+		t.Fatalf("members = %v", members)
+	}
+}
