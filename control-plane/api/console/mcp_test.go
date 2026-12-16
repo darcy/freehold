@@ -177,6 +177,17 @@ func TestMCPEditGuardsAndDedupTools(t *testing.T) {
 	if res.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("edit without a builder = %d, want 503", res.StatusCode)
 	}
+	// An explicitly emptied Grantees field is refused up front (not silently
+	// keeping the old roster): provision_mcp requires at least one grantee.
+	res2, err := http.Post(h.URL+"/api/mcp-edit", "application/json",
+		bytes.NewReader([]byte(`{"name":"sheet-a-ro","grant_to":""}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res2.Body.Close()
+	if res2.StatusCode != http.StatusBadRequest {
+		t.Fatalf("empty grantee edit = %d, want 400", res2.StatusCode)
+	}
 	if got := dedupTools([]string{" get_info ", "", "get_info", "get_cells"}); len(got) != 2 || got[0] != "get_info" || got[1] != "get_cells" {
 		t.Fatalf("dedupTools = %v", got)
 	}

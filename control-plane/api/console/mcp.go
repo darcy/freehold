@@ -398,15 +398,6 @@ func (s *Server) mcpEdit(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, err.Error())
 		return
 	}
-	if s.Builder == nil {
-		writeErr(w, http.StatusServiceUnavailable, "the console has no build engine bound")
-		return
-	}
-	reg, err := agenttools.OpenRegistry(filepath.Join(s.AgentToolsDir, "registry.json"))
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "open agent registry: "+err.Error())
-		return
-	}
 	var req struct {
 		Name          string    `json:"name"`
 		Scope         *string   `json:"scope"`
@@ -421,6 +412,21 @@ func (s *Server) mcpEdit(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
 		writeErr(w, http.StatusBadRequest, "name is required")
+		return
+	}
+	// provision_mcp requires at least one grantee; an explicitly emptied
+	// Grantees field must say so rather than silently keep the old roster.
+	if req.GrantTo != nil && len(splitAgents(*req.GrantTo)) == 0 {
+		writeErr(w, http.StatusBadRequest, "keep at least one grantee — retire the capability to take it from everyone")
+		return
+	}
+	if s.Builder == nil {
+		writeErr(w, http.StatusServiceUnavailable, "the console has no build engine bound")
+		return
+	}
+	reg, err := agenttools.OpenRegistry(filepath.Join(s.AgentToolsDir, "registry.json"))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "open agent registry: "+err.Error())
 		return
 	}
 	fresh, err := state.Open(s.stateDir())
@@ -446,7 +452,7 @@ func (s *Server) mcpEdit(w http.ResponseWriter, r *http.Request) {
 		tools = dedupTools(*req.Tools)
 	}
 	grantTo := rec.Grantees
-	if req.GrantTo != nil && strings.TrimSpace(*req.GrantTo) != "" {
+	if req.GrantTo != nil {
 		grantTo = splitAgents(*req.GrantTo)
 	}
 	args := agent.ProvisionMCPArgs{
