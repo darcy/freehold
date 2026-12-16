@@ -160,6 +160,19 @@
   </div>
 </div>
 
+<div id="mcp-seal-overlay" style="display:none;position:fixed;inset:0;z-index:8;background:rgba(10,10,12,.92);align-items:center;justify-content:center">
+  <div style="max-width:30rem;padding:2rem;width:100%">
+    <h2 id="mcp-seal-title">seal credential</h2>
+    <p class="muted" id="mcp-seal-note"></p>
+    <textarea id="mcp-seal-json" placeholder="paste the Google service-account JSON key — sealed to the CP, never stored in the clear or shown again" style="width:100%;min-height:9rem"></textarea>
+    <div class="row" style="margin-top:.8rem">
+      <button id="mcp-seal-submit">seal credential</button>
+      <button id="mcp-seal-cancel">cancel</button>
+    </div>
+    <div id="mcp-seal-err" class="muted"></div>
+  </div>
+</div>
+
 <script>
 const $ = (s) => document.querySelector(s);
 
@@ -417,6 +430,7 @@ async function loadMCP() {
         <td>${cred}</td>
         <td>
           <div class="row">
+            <button data-mcp-seal="${esc(c.name)}">credential</button>
             <button data-mcp-grant="${esc(c.name)}">grant</button>
             <button class="danger" data-mcp-retire="${esc(c.name)}">retire</button>
           </div>
@@ -434,6 +448,10 @@ function bindMCPActions() {
   $("#mcp-rows").querySelectorAll("button").forEach((b) => {
     b.onclick = async () => {
       try {
+        if (b.dataset.mcpSeal) {
+          openMCPSeal(b.dataset.mcpSeal);
+          return;
+        }
         if (b.dataset.mcpGrant) {
           const agent = prompt("grant " + b.dataset.mcpGrant + " to which agent? (agent name)");
           if (!agent) return;
@@ -450,6 +468,29 @@ function bindMCPActions() {
     };
   });
 }
+
+let mcpSealName = "";
+function openMCPSeal(name) {
+  mcpSealName = name;
+  $("#mcp-seal-title").textContent = "seal credential — " + name;
+  $("#mcp-seal-note").textContent = "A capability's own credential (a Google service-account JSON key). Sealed to the CP; the service pod rolls to pick it up. The key is never shown again.";
+  $("#mcp-seal-json").value = "";
+  $("#mcp-seal-err").textContent = "";
+  $("#mcp-seal-overlay").style.display = "flex";
+  $("#mcp-seal-json").focus();
+}
+$("#mcp-seal-cancel").onclick = () => { $("#mcp-seal-overlay").style.display = "none"; };
+$("#mcp-seal-submit").onclick = async () => {
+  const sa = $("#mcp-seal-json").value.trim();
+  if (!sa) { $("#mcp-seal-err").textContent = "paste the service-account JSON key"; return; }
+  try {
+    const res = await api("/api/mcp-sa", { capability: mcpSealName, sa });
+    $("#mcp-seal-json").value = ""; /* never leave the key on screen */
+    $("#mcp-seal-overlay").style.display = "none";
+    $("#mcp-out").textContent = "sealed " + mcpSealName + " — " + (res.report || "ok");
+    await loadMCP();
+  } catch (e) { $("#mcp-seal-err").textContent = "error: " + e.message; }
+};
 
 $("#mcp-new-provision").onclick = async () => {
   const name = $("#mcp-new-name").value.trim();
