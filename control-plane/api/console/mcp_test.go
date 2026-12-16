@@ -159,3 +159,28 @@ func TestMCPProvisionGrantGuards(t *testing.T) {
 		t.Fatalf("splitAgents = %v", got)
 	}
 }
+
+// TestMCPEditGuardsAndDedupTools: without a build engine the edit handler
+// refuses (503), and dedupTools trims + drops blanks/dupes (empty = the whole
+// catalog).
+func TestMCPEditGuardsAndDedupTools(t *testing.T) {
+	srv, _, _ := mcpServer(t) // Builder is nil
+	h := httptest.NewServer(srv)
+	defer h.Close()
+
+	res, err := http.Post(h.URL+"/api/mcp-edit", "application/json",
+		bytes.NewReader([]byte(`{"name":"sheet-a-ro","tools":["get_info"]}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("edit without a builder = %d, want 503", res.StatusCode)
+	}
+	if got := dedupTools([]string{" get_info ", "", "get_info", "get_cells"}); len(got) != 2 || got[0] != "get_info" || got[1] != "get_cells" {
+		t.Fatalf("dedupTools = %v", got)
+	}
+	if got := dedupTools([]string{" ", ""}); len(got) != 0 {
+		t.Fatalf("blank tools must empty the pin (whole catalog), got %v", got)
+	}
+}

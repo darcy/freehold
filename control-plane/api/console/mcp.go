@@ -44,6 +44,9 @@ func (s *Server) mcpList(w http.ResponseWriter, r *http.Request) {
 			"service_port":   rec.ServicePort,
 			"spreadsheet_id": rec.SpreadsheetID,
 			"grantees":       rec.Grantees,
+			"tools":          rec.Tools,
+			"transport":      rec.Transport,
+			"origin":         rec.Origin,
 			"sa_filled":      sealed[name],
 		})
 	}
@@ -362,6 +365,116 @@ func (s *Server) mcpRevoke(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "report": report})
+}
+
+// dedupTools trims a tool list, dropping blanks + duplicates (the operator's
+// comma-separated tools field). An empty result = the server's whole catalog.
+func dedupTools(in []string) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, t := range in {
+		t = strings.TrimSpace(t)
+		if t != "" && !seen[t] {
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// mcpEdit edits an existing capability's editable fields — the pinned tools,
+// scope, spreadsheet pin, and grantees — keeping the capability's fixed shape
+// (namespace, port, secret ref, transport). It re-drives the provision builder
+// (the record is overwritten in place + the gateway's allowed_tools follow)
+// and re-applies the service.
+func (s *Server) mcpEdit(w http.ResponseWriter, r *http.Request) {
+	if _, err := s.requireAdmin(r); err != nil {
+		writeErr(w, statusFor(err), err.Error())
+		return
+	}
+	if err := checkOrigin(r, s.PublicOrigin, s.WorldDomain); err != nil {
+		writeErr(w, http.StatusForbidden, err.Error())
+		return
+	}
+	if s.Builder == nil {
+		writeErr(w, http.StatusServiceUnavailable, "the console has no build engine bound")
+		return
+	}
+	reg, err := agenttools.OpenRegistry(filepath.Join(s.AgentToolsDir, "registry.json"))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "open agent registry: "+err.Error())
+		return
+	}
+	var req struct {
+		Name          string    `json:"name"`
+		Scope         *string   `json:"scope"`
+		SpreadsheetID *string   `json:"spreadsheet_id"`
+		Tools         *[]string `json:"tools"`
+		GrantTo       *string   `json:"grant_to"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad body: "+err.Error())
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		writeErr(w, http.StatusBadRequest, "name is required")
+		return
+	}
+	fresh, err := state.Open(s.stateDir())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "open state: "+err.Error())
+		return
+	}
+	rec, ok := fresh.GetMCPCapability(name)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "no MCP capability named "+name)
+		return
+	}
+	scope := rec.Scope
+	if req.Scope != nil {
+		scope = strings.TrimSpace(*req.Scope)
+	}
+	sheet := rec.SpreadsheetID
+	if req.SpreadsheetID != nil {
+		sheet = strings.TrimSpace(*req.SpreadsheetID)
+	}
+	tools := rec.Tools
+	if req.Tools != nil {
+		tools = dedupTools(*req.Tools)
+	}
+	grantTo := rec.Grantees
+	if req.GrantTo != nil && strings.TrimSpace(*req.GrantTo) != "" {
+		grantTo = splitAgents(*req.GrantTo)
+	}
+	args := agent.ProvisionMCPArgs{
+		Name: name, Transport: rec.Transport, Scope: scope,
+		SpreadsheetID: sheet, Tools: tools, GrantTo: grantTo,
+	}
+	if rec.Namespace == "" {
+		args.URL = rec.URL // external shape: carry its endpoint
+	} else {
+		// Slotted: keep the fixed shape (the namespace is fixed at first
+		// provision; carrying it + the port + the secret ref re-provisions
+		// in place instead of creating a new capability).
+		args.Namespace = rec.Namespace
+		args.ServicePort = rec.ServicePort
+		args.SecretRef = rec.SecretRef
+	}
+	fn := cpbuild.BuildProvisionMCP(s.Builder, reg)
+	report, err := fn(args, true)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if fresh2, serr := state.Open(s.stateDir()); serr == nil {
+		if rpt, rerr := cpbuild.ReapplyMCPServices(s.Builder, fresh2); rerr != nil {
+			report += "\nservice re-apply failed: " + rerr.Error()
+		} else if rpt != "" {
+			report += "\n" + rpt
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "report": report})
 }
