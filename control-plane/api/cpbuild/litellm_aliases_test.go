@@ -202,7 +202,7 @@ func TestParseLitellmModelsBothShapes(t *testing.T) {
 
 // TestStageLitellmAliasesLegacyStore: a store that predates the provider
 // choice (no provider-prefix/provider-model) falls back to the freehold
-// default (fireworks glm) rather than failing the build.
+// default (fireworks deepseek) rather than failing the build.
 func TestStageLitellmAliasesLegacyStore(t *testing.T) {
 	srv, postsFn := fakeGateway(t, nil, http.StatusOK)
 	defer srv.Close()
@@ -218,7 +218,7 @@ func TestStageLitellmAliasesLegacyStore(t *testing.T) {
 		t.Fatalf("registered %d aliases, want %d", len(postsFn()), len(agent.LiteLLMAliases))
 	}
 	for _, raw := range postsFn() {
-		if !strings.Contains(raw, `"model":"fireworks_ai/accounts/fireworks/models/glm-5p3-flash"`) {
+		if !strings.Contains(raw, `"model":"fireworks_ai/accounts/fireworks/models/deepseek-v4p1-flash-1214"`) {
 			t.Errorf("legacy store must fall back to the fireworks default: %s", raw)
 		}
 	}

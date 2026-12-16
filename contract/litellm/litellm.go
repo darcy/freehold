@@ -33,7 +33,7 @@ var providers = []Provider{
 	{
 		Name:         "fireworks_ai",
 		Prefix:       "fireworks_ai",
-		DefaultModel: "accounts/fireworks/models/glm-5p3-flash",
+		DefaultModel: "accounts/fireworks/models/deepseek-v4p1-flash-1214",
 		Desc:         "Fireworks AI (the freehold default)",
 	},
 	{
