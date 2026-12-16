@@ -173,6 +173,25 @@
   </div>
 </div>
 
+<div id="mcp-edit-overlay" style="display:none;position:fixed;inset:0;z-index:8;background:rgba(10,10,12,.92);align-items:center;justify-content:center">
+  <div style="max-width:34rem;padding:2rem;width:100%">
+    <h2 id="mcp-edit-title">edit capability</h2>
+    <div class="small" style="margin-top:8px">Pinned tools — comma-separated (leave empty for the server's whole catalog)</div>
+    <input id="mcp-edit-tools" style="width:100%;margin-top:4px" placeholder="get_info, get_cells, update_cells, append_rows">
+    <div class="small" style="margin-top:8px">Scope — the bound; contains “:readonly” = read-only mode</div>
+    <input id="mcp-edit-scope" style="width:100%;margin-top:4px">
+    <div class="small" style="margin-top:8px">Spreadsheet id</div>
+    <input id="mcp-edit-sheet" style="width:100%;margin-top:4px">
+    <div class="small" style="margin-top:8px">Grantees — comma-separated agent names</div>
+    <input id="mcp-edit-grant" style="width:100%;margin-top:4px">
+    <div class="row" style="margin-top:12px">
+      <button id="mcp-edit-submit">save changes</button>
+      <button id="mcp-edit-cancel">cancel</button>
+    </div>
+    <div id="mcp-edit-err" class="muted"></div>
+  </div>
+</div>
+
 <script>
 const $ = (s) => document.querySelector(s);
 
@@ -410,11 +429,13 @@ async function loadJobs() {
 // on the gateway and whether each one's own credential (the SA key) is sealed;
 // the seal form posts the key to the CP, which seals it and re-applies the
 // service. The key never leaves this page's POST and never comes back.
+let MCP_CAPS = [];
 async function loadMCP() {
   const empty = '<tr><td colspan="6" class="muted">no MCP capabilities yet — add a sheet above</td></tr>';
   try {
     const res = await api("/api/mcp");
-    const rows = (res.capabilities || []).map((c) => {
+    MCP_CAPS = res.capabilities || [];
+    const rows = MCP_CAPS.map((c) => {
       const grantees = (c.grantees || []).map(esc).join(", ") || '<span class="muted">nobody (fail closed)</span>';
       const cred = c.sa_filled
         ? '<span class="chip green">sealed</span>'
@@ -430,6 +451,7 @@ async function loadMCP() {
         <td>${cred}</td>
         <td>
           <div class="row">
+            <button data-mcp-edit="${esc(c.name)}">edit</button>
             <button data-mcp-seal="${esc(c.name)}">credential</button>
             <button data-mcp-grant="${esc(c.name)}">grant</button>
             <button class="danger" data-mcp-retire="${esc(c.name)}">retire</button>
@@ -448,6 +470,11 @@ function bindMCPActions() {
   $("#mcp-rows").querySelectorAll("button").forEach((b) => {
     b.onclick = async () => {
       try {
+        if (b.dataset.mcpEdit) {
+          const c = (MCP_CAPS || []).find((x) => x.name === b.dataset.mcpEdit);
+          if (c) openMCPEdit(c);
+          return;
+        }
         if (b.dataset.mcpSeal) {
           openMCPSeal(b.dataset.mcpSeal);
           return;
@@ -490,6 +517,34 @@ $("#mcp-seal-submit").onclick = async () => {
     $("#mcp-out").textContent = "sealed " + mcpSealName + " — " + (res.report || "ok");
     await loadMCP();
   } catch (e) { $("#mcp-seal-err").textContent = "error: " + e.message; }
+};
+
+let mcpEditName = "";
+function openMCPEdit(c) {
+  mcpEditName = c.name;
+  $("#mcp-edit-title").textContent = "edit capability — " + c.name;
+  $("#mcp-edit-tools").value = (c.tools || []).join(", ");
+  $("#mcp-edit-scope").value = c.scope || "";
+  $("#mcp-edit-sheet").value = c.spreadsheet_id || "";
+  $("#mcp-edit-grant").value = (c.grantees || []).join(", ");
+  $("#mcp-edit-err").textContent = "";
+  $("#mcp-edit-overlay").style.display = "flex";
+}
+$("#mcp-edit-cancel").onclick = () => { $("#mcp-edit-overlay").style.display = "none"; };
+$("#mcp-edit-submit").onclick = async () => {
+  const tools = $("#mcp-edit-tools").value.split(",").map((s) => s.trim()).filter(Boolean);
+  try {
+    const res = await api("/api/mcp-edit", {
+      name: mcpEditName,
+      tools,
+      scope: $("#mcp-edit-scope").value.trim(),
+      spreadsheet_id: $("#mcp-edit-sheet").value.trim(),
+      grant_to: $("#mcp-edit-grant").value.trim(),
+    });
+    $("#mcp-edit-overlay").style.display = "none";
+    $("#mcp-out").textContent = res.report || "updated";
+    await loadMCP();
+  } catch (e) { $("#mcp-edit-err").textContent = "error: " + e.message; }
 };
 
 $("#mcp-new-provision").onclick = async () => {
