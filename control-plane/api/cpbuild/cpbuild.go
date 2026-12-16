@@ -3488,9 +3488,36 @@ func (s *Spec) stageScheduledJobsChannel(report []string) ([]string, error) {
 	if err != nil {
 		return report, fmt.Errorf("scheduled-jobs channel: read registry: %w", err)
 	}
+	// Resolve the channel + read its whole membership ONCE, then seat only the
+	// missing members: the per-member check is a relay QUERY per pubkey, and a
+	// build seating 20+ agents in a burst trips the relay's rate limit.
+	if _, _, ok, ferr := relay.FindChannelAuth(s.relayDial(), authURL, sec, "#"+agenttools.ScheduledJobsChannelName); ferr != nil {
+		return report, fmt.Errorf("scheduled-jobs channel: resolve #%s: %w", agenttools.ScheduledJobsChannelName, ferr)
+	} else if !ok {
+		if err := delegate.EnsureChannelAuth(s.relayDial(), authURL, sec,
+			agenttools.ScheduledJobsChannelID, "#"+agenttools.ScheduledJobsChannelName); err != nil {
+			return report, fmt.Errorf("scheduled-jobs channel: ensure #%s: %w", agenttools.ScheduledJobsChannelName, err)
+		}
+	}
+	members, merr := relay.ChannelMembersAuth(s.relayDial(), authURL, sec, agenttools.ScheduledJobsChannelID)
+	if merr != nil {
+		// An unreadable relay fails OPEN to the write attempts (as the
+		// per-member check did): one extra event is preferable to a missed seat.
+		members = map[string]bool{}
+	}
+	seat := func(pub string) error {
+		if pub == "" || members[pub] {
+			return nil
+		}
+		if err := relay.PutUserChannelAuth(s.relayDial(), authURL, sec, agenttools.ScheduledJobsChannelID, pub); err != nil {
+			return err
+		}
+		members[pub] = true
+		return nil
+	}
 	// Seat the operator + every live agent in the jobs channel.
 	if s.OwnerPub != "" {
-		if err := s.ensureJobsChannelMember(s.OwnerPub); err != nil {
+		if err := seat(s.OwnerPub); err != nil {
 			return report, fmt.Errorf("scheduled-jobs channel: operator: %w", err)
 		}
 	}
@@ -3498,7 +3525,7 @@ func (s *Spec) stageScheduledJobsChannel(report []string) ([]string, error) {
 		if a.Pubkey == "" {
 			continue
 		}
-		if err := s.ensureJobsChannelMember(a.Pubkey); err != nil {
+		if err := seat(a.Pubkey); err != nil {
 			return report, fmt.Errorf("scheduled-jobs channel: %s: %w", a.Name, err)
 		}
 	}
@@ -3510,12 +3537,12 @@ func (s *Spec) stageScheduledJobsChannel(report []string) ([]string, error) {
 	}
 	for _, j := range jobs {
 		if j.Owner != "" {
-			if err := s.ensureJobsChannelMember(j.Owner); err != nil {
+			if err := seat(j.Owner); err != nil {
 				return report, fmt.Errorf("scheduled-jobs channel: job owner %s: %w", agenttools.ShortHex(j.Owner), err)
 			}
 		}
 		if j.AgentPubkey != "" {
-			if err := s.ensureJobsChannelMember(j.AgentPubkey); err != nil {
+			if err := seat(j.AgentPubkey); err != nil {
 				return report, fmt.Errorf("scheduled-jobs channel: job agent %s: %w", agenttools.ShortHex(j.AgentPubkey), err)
 			}
 		}

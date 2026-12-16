@@ -429,6 +429,56 @@ func IsMemberAuth(dialURL, authURL string, secret []byte, channelID, memberPubke
 	return isMemberFromEvents(evs, memberPubkey), nil
 }
 
+// ChannelMembersAuth reads a channel's whole membership in ONE relay query —
+// the newest kind-9000/9001 event per member decides (the same rule as
+// IsMemberAuth, but one round trip instead of one per member). Seating 20+
+// agents with per-member queries trips the relay's rate limit.
+func ChannelMembersAuth(dialURL, authURL string, secret []byte, channelID string) (map[string]bool, error) {
+	filters := []interface{}{map[string]interface{}{
+		"kinds": []interface{}{wire.PutUser, wire.RemoveUser},
+		"#h":    []interface{}{channelID},
+		"limit": 2000,
+	}}
+	evs, err := QueryEventsAuth(dialURL, authURL, secret, filters)
+	if err != nil {
+		return nil, err
+	}
+	byMember := map[string][]map[string]interface{}{}
+	for _, e := range evs {
+		for _, pub := range eventMemberPubkeys(e) {
+			byMember[pub] = append(byMember[pub], e)
+		}
+	}
+	out := map[string]bool{}
+	for pub, evs := range byMember {
+		if isMemberFromEvents(evs, pub) {
+			out[pub] = true
+		}
+	}
+	return out, nil
+}
+
+// eventMemberPubkeys returns the event's p-tag values (the member pubkeys).
+func eventMemberPubkeys(e map[string]interface{}) []string {
+	tags, ok := e["tags"].([]interface{})
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, t := range tags {
+		parts, ok := t.([]interface{})
+		if !ok || len(parts) < 2 {
+			continue
+		}
+		name, _ := parts[0].(string)
+		val, _ := parts[1].(string)
+		if name == "p" && val != "" {
+			out = append(out, val)
+		}
+	}
+	return out
+}
+
 // isMemberFromEvents is the pure membership read: of the events naming the
 // member, the newest decides (9000 => member, 9001 => not). Events naming a
 // DIFFERENT member are ignored; an empty set is not a member. A same-second
