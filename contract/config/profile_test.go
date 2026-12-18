@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -69,5 +70,38 @@ func TestProfilesDirAlwaysAbsolute(t *testing.T) {
 		if !filepath.IsAbs(dir) {
 			t.Fatalf("ProfilesDir must be absolute, got %q", dir)
 		}
+	}
+}
+
+// TestPangolinCoordsTOMLKeys pins the profile [pangolin] block's lowercase
+// snake_case keys (the doc + the rest of the config use that shape). Without
+// toml tags the struct serialized as Org/Site/DNSIP/Apps/Relay, so the doc's
+// `apps`/`relay` described keys the tool never wrote.
+func TestPangolinCoordsTOMLKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	in := &Config{Pangolin: &PangolinCoords{
+		Org: "freehold", Site: "librem", Domain: "x.test", DNSIP: "203.0.113.9",
+		Apps: []string{"navidrome"}, Relay: true,
+	}}
+	if err := in.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"org = ", "site = ", "domain = ", "dns_ip = ", "apps = ", "relay = "} {
+		if !strings.Contains(string(raw), key) {
+			t.Fatalf("the [pangolin] block must use lowercase %q keys:\n%s", key, raw)
+		}
+	}
+	got, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := got.Pangolin
+	if p == nil || p.Org != "freehold" || p.Site != "librem" || p.Domain != "x.test" ||
+		p.DNSIP != "203.0.113.9" || len(p.Apps) != 1 || p.Apps[0] != "navidrome" || !p.Relay {
+		t.Fatalf("round-trip lost the pangolin block: %+v", p)
 	}
 }

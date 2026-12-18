@@ -24,6 +24,7 @@ import (
 	"freehold/freehold-cli/hosts"
 	"freehold/freehold-cli/install"
 	"freehold/freehold-cli/internal/stages"
+	"freehold/freehold-cli/pangolin"
 	"freehold/freehold-cli/profiles"
 	prunechannels "freehold/freehold-cli/prune-channels"
 	"freehold/freehold-cli/snapshot"
@@ -48,6 +49,7 @@ func init() {
 		profiles.Command(),
 		door.Command(),
 		dnscred.Command(),
+		pangolin.Command(),
 		addrelaymember.Command(),
 		status.Command(),
 		update.Command(),

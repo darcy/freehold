@@ -170,6 +170,29 @@ type Spec struct {
 	// re-ensures per record — the stage is once-per-build, not per-app).
 	newtAsserted bool
 
+	// publicPathAsserted: the world-level public-path stages (the CP's OIDC
+	// client record, the Pangolin global OIDC IdP + the org's family role +
+	// auto-provision policy, the relay host's ungated resource) ran once this
+	// build — the per-app ensure calls them.
+	publicPathAsserted bool
+	// idpID/familyRoleID: the Pangolin OIDC IdP + org role the per-app access
+	// control points at (set by pangolinPublicPathEnsure).
+	idpID        int
+	familyRoleID int
+
+	// worldPathAsserted: the world-level Pangolin path (the CP tunnel unit,
+	// the gateway's Newt site, the edge hostname record, and
+	// pangolinPublicPathEnsure) ran once this build — independent of whether
+	// any app rides it (a world with zero public riders still gets it).
+	worldPathAsserted bool
+	// pangolinSiteID: the Newt site id pangolinWorldEnsure ensured — the
+	// per-app resource targets it (set once, reused per app).
+	pangolinSiteID int
+
+	// seq: the tests' monotonic event counter (the exec-command ordering
+	// pins against the API call order). nil in production.
+	seq *int
+
 	// AgentRegistry/FactsStore are the running agent-tools server's in-process
 	// durable stores, set only when the build runs INSIDE that server (its own
 	// world_build tool). nil for the console executor, which opens its own copy
