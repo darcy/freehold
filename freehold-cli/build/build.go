@@ -287,7 +287,7 @@ func (e *buildEngine) ensureCpSecrets(client *console.Client, cfg *config.Config
 			return err
 		}
 		blob, err := certcred.CPSecretBlob("litellm", "litellm", map[string]string{
-			"master": master, "pg": pg,
+			"master": master, "salt": e.litellmSaltKey(cfg, master), "pg": pg,
 			"provider":        gw.Key,
 			"provider-prefix": gw.Provider,
 			"provider-model":  gw.Model,
@@ -453,6 +453,31 @@ func (e *buildEngine) litellmMasterKey(k3sVmid uint32) string {
 		return ""
 	}
 	return strings.TrimSpace(out)
+}
+
+// litellmSaltKey returns the gateway's permanent at-rest encryption salt
+// (LITELLM_SALT_KEY). An existing world's secret wins; a legacy secret without
+// salt-key used the master key as its salt, so the master seeds it. The salt
+// is persisted separately from the master key so later master-key rotations
+// leave stored model/provider ciphertexts readable.
+func (e *buildEngine) litellmSaltKey(cfg *config.Config, masterKey string) string {
+	k3sVmid := uint32(0)
+	if cfg != nil && cfg.Lxc.K3s.Vmid != nil {
+		k3sVmid = *cfg.Lxc.K3s.Vmid
+	}
+	if k3sVmid != 0 {
+		cmd := fmt.Sprintf(`pct exec %d -- /usr/local/bin/kubectl --kubeconfig /etc/rancher/k3s/k3s.yaml get secret litellm-keys -n litellm -o jsonpath='{.data.salt-key}' 2>/dev/null | base64 -d`,
+			k3sVmid)
+		if ok, out := e.RunBin(e.Bins.Self, e.ExecArgs(cmd, 30)); ok {
+			if salt := strings.TrimSpace(out); salt != "" {
+				return salt
+			}
+		}
+	}
+	if masterKey != "" {
+		return masterKey
+	}
+	return stages.GenSecretHex()
 }
 
 func (e *buildEngine) litellmPostgresPw(k3sVmid uint32) string {

@@ -23,9 +23,13 @@ AI owns the gateway directly; the runtime is what all agents share.
     configured by env + the pinned gateway config in `litellm.tf` (the MCP default-deny
     posture — `require_key_mcp_access_defined` — lives in that file, never env). The
     provider key is operator-supplied and sealed in the CP's
-    litellm store — never in argv or Terraform state; the build registers the aliases from
-    that store over the gateway's admin API directly, and only the AI department's
-    `litellm-api-admin` runner carries the key (for retargeting), injecting it per exec. At
+    litellm store — never in argv or Terraform state; so are the gateway's master key and
+    its permanent at-rest encryption salt (`master` / `salt`), which the build ships to
+    the runner and the k8s Secret (`LITELLM_MASTER_KEY` / `LITELLM_SALT_KEY`): LiteLLM
+    encrypts stored model and credential params with the salt, so rotating the master key
+    does not strand them. The build registers the aliases from that store over the
+    gateway's admin API directly, and only the AI department's `litellm-api-admin` runner
+    carries the key (for retargeting), injecting it per exec. At
     first provision the build's picker collects ONE provider (from a curated single-key
     table — fireworks_ai, openai, anthropic, gemini, groq, deepseek, mistral, together_ai,
     openrouter, xai) and a model id (the provider's default, editable); the choice rides

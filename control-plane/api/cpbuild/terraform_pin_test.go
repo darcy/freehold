@@ -115,6 +115,9 @@ func TestPinLitellmTf(t *testing.T) {
 		"35.207.52.96",                               // fireworks egress pin
 		"nodePort   = 31400",                         // litellm NodePort
 		"var.litellm_master_key",                     // secret as a VARIABLE, never a literal
+		"var.litellm_salt_key",                       // permanent at-rest salt as a VARIABLE
+		"LITELLM_SALT_KEY",                           // wired to the gateway env
+		"salt-key",                                   // secret data key for the salt
 		"kubernetes_manifest",                        // declarative k8s (SSA)
 		"ghcr.io/berriai/litellm-database:v1.108.13", // pinned image, never floating
 		"force_conflicts = true",                     // terraform owns the image field — no kubectl-set squatting
@@ -126,6 +129,12 @@ func TestPinLitellmTf(t *testing.T) {
 	for _, forbidden := range []string{"fw_", "sk-", "postgres-pw =", "master-key ="} {
 		if strings.Contains(s, forbidden) {
 			t.Errorf("litellm.tf embedded a secret literal: %q", forbidden)
+		}
+	}
+	script := readScript(t, "tf.sh")
+	for _, want := range []string{"TF_VAR_litellm_salt_key", "LITELLM_SALT"} {
+		if !strings.Contains(script, want) {
+			t.Errorf("tf.sh missing %q", want)
 		}
 	}
 }

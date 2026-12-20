@@ -1093,12 +1093,14 @@ func (s *Spec) certSeedFromCache(k3sVmid uint32, slot, host string) (bool, error
 
 // runnerLitellmSecrets maps the CP store's litellm env keys to the secret
 // NAMES the world-build requests from the co-located runner: the gateway
-// master + postgres password only (tf.sh's TF_VAR_ inputs). The provider key
-// never rides the co-located (pve provisioning) runner package — it lives in
-// the CP's durable store, read by the alias stage directly, and is sealed only
-// into the AI department's litellm-api-admin door package (for retargeting).
+// master + its permanent at-rest salt + the postgres password (tf.sh's
+// TF_VAR_ inputs). The provider key never rides the co-located (pve
+// provisioning) runner package — it lives in the CP's durable store, read by
+// the alias stage directly, and is sealed only into the AI department's
+// litellm-api-admin door package (for retargeting).
 var runnerLitellmSecrets = []struct{ name, env string }{
 	{"litellm", "master"},
+	{"litellm-salt", "salt"},
 	{"postgres-pw", "pg"},
 }
 
@@ -1181,8 +1183,8 @@ func (s *Spec) reseedCoLocatedRunner() error {
 		// fall through to the restart: the runner holds the dropped name in
 		// its in-memory keyring until it reloads.
 	} else {
-		path := filepath.Join(s.StateDir, "world-secrets", "litellm.json")
-		if !cert.CredExists(path) {
+		_, storePath := s.litellmStorePath()
+		if !cert.CredExists(storePath) {
 			// First build: the box seeds the store + runner together. The
 			// prune is the only pending change — ship it, else no-op.
 			if len(dropped) == 0 {
@@ -1192,14 +1194,9 @@ func (s *Spec) reseedCoLocatedRunner() error {
 				return err
 			}
 		} else {
-			secret, err := s.consoleEncSecret()
+			_, _, env, err := s.litellmStoreEnvWithSalt()
 			if err != nil {
 				return err
-			}
-			open := func(sec, aad, blob []byte) ([]byte, error) { return crypto.Open(sec, aad, blob) }
-			_, env, err := cert.LoadCreds(path, open, secret)
-			if err != nil {
-				return fmt.Errorf("open CP litellm store: %w", err)
 			}
 			for _, m := range runnerLitellmSecrets {
 				v := env[m.env]

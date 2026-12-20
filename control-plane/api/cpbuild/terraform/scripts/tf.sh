@@ -5,12 +5,13 @@
 # the k3s node IP) lets the provider reach the k3s API.
 #
 # SECRET mapping (option A): the runner-injected env gives LITELLM (gateway
-# master), POSTGRES_PW, and BROWSER_TOKEN (the browser pool's shared token) at
-# these names (secret-name -> UPPER_ env). This script maps them to TF_VAR_* IN
-# ENV (never argv/tfvars), so they ride 0600 state. No provider key is
-# requested: model registration is stageLitellmAliases' (it reads the CP's
-# litellm store directly), never a terraform local-exec. Everything non-secret
-# rides -var argv.
+# master), LITELLM_SALT (the gateway's permanent at-rest encryption salt),
+# POSTGRES_PW, and BROWSER_TOKEN (the browser pool's shared token) at these
+# names (secret-name -> UPPER_ env). This script maps them to TF_VAR_* IN ENV
+# (never argv/tfvars), so they ride 0600 state. No provider key is requested:
+# model registration is stageLitellmAliases' (it reads the CP's litellm store
+# directly), never a terraform local-exec. Everything non-secret rides -var
+# argv.
 #
 # Destroy needs neither the secret VALUES (they live in state) nor an early
 # kubeconfig gate (the provider connects only when k8s resources are present),
@@ -39,6 +40,7 @@ cd "$ROOT"
 
 if [ "$CMD" != "destroy" ] && [ "${TF_NO_SECRETS:-0}" != "1" ]; then
   : "${LITELLM:?runner must inject LITELLM (the litellm gate secret)}"
+  : "${LITELLM_SALT:?runner must inject LITELLM_SALT (the litellm at-rest salt)}"
   : "${POSTGRES_PW:?runner must inject POSTGRES_PW}"
   [ -f "$ROOT/kubeconfig" ] || { echo "no kubeconfig at $ROOT/kubeconfig (cpbuild must stage the rewritten k3s kubeconfig before apply)" >&2; exit 1; }
 fi
@@ -53,6 +55,7 @@ export KUBECONFIG="${KUBECONFIG:-$ROOT/kubeconfig}"
 export TF_VAR_kubeconfig_path="${TF_VAR_kubeconfig_path:-$ROOT/kubeconfig}"
 
 export TF_VAR_litellm_master_key="${LITELLM:-}"
+export TF_VAR_litellm_salt_key="${LITELLM_SALT:-}"
 export TF_VAR_postgres_password="${POSTGRES_PW:-}"
 export TF_VAR_browser_token="${BROWSER_TOKEN:-}"
 

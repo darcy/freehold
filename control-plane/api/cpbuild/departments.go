@@ -1055,6 +1055,31 @@ func (s *Spec) litellmStoreEnv() (path string, secret []byte, env map[string]str
 	return path, secret, env, nil
 }
 
+// litellmStoreEnvWithSalt opens the CP litellm store and guarantees the
+// gateway's permanent at-rest salt key is recorded. Stores predating the salt
+// encrypted with the master key as their salt, so the legacy salt materializes
+// as the current master (never a fresh random — that would strand every stored
+// model/provider row) and is persisted once; later master-key changes leave it
+// untouched.
+func (s *Spec) litellmStoreEnvWithSalt() (string, []byte, map[string]string, error) {
+	path, secret, env, err := s.litellmStoreEnv()
+	if err != nil {
+		return "", nil, nil, err
+	}
+	if env["salt"] != "" {
+		return path, secret, env, nil
+	}
+	master := env["master"]
+	if master == "" {
+		return "", nil, nil, fmt.Errorf("CP litellm store is missing the master key")
+	}
+	env["salt"] = master
+	if err := s.saveLitellmStoreEnv(path, secret, env); err != nil {
+		return "", nil, nil, fmt.Errorf("persist CP litellm salt: %w", err)
+	}
+	return path, secret, env, nil
+}
+
 // saveLitellmStoreEnv re-seals the store's env map to the console identity
 // (the mirror of litellmStoreEnv — the CP is the durable owner; only
 // ciphertext lands on disk). The read-modify-write is not cross-process
