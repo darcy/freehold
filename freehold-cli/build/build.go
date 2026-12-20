@@ -6,6 +6,7 @@ package build
 import (
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -457,25 +458,32 @@ func (e *buildEngine) litellmMasterKey(k3sVmid uint32) string {
 
 // litellmSaltKey returns the gateway's permanent at-rest encryption salt
 // (LITELLM_SALT_KEY). An existing world's secret wins; a legacy secret without
-// salt-key used the master key as its salt, so the master seeds it. The salt
-// is persisted separately from the master key so later master-key rotations
-// leave stored model/provider ciphertexts readable.
+// salt-key used the master key as its salt, so the master seeds it; a fresh
+// world gives the salt its own value. Persisting the salt separately from the
+// master key keeps stored model/provider ciphertexts readable across later
+// master-key rotations.
 func (e *buildEngine) litellmSaltKey(cfg *config.Config, masterKey string) string {
 	k3sVmid := uint32(0)
 	if cfg != nil && cfg.Lxc.K3s.Vmid != nil {
 		k3sVmid = *cfg.Lxc.K3s.Vmid
 	}
 	if k3sVmid != 0 {
-		cmd := fmt.Sprintf(`pct exec %d -- /usr/local/bin/kubectl --kubeconfig /etc/rancher/k3s/k3s.yaml get secret litellm-keys -n litellm -o jsonpath='{.data.salt-key}' 2>/dev/null | base64 -d`,
-			k3sVmid)
-		if ok, out := e.RunBin(e.Bins.Self, e.ExecArgs(cmd, 30)); ok {
-			if salt := strings.TrimSpace(out); salt != "" {
-				return salt
+		cmd := fmt.Sprintf(`pct exec %d -- /usr/local/bin/kubectl --kubeconfig /etc/rancher/k3s/k3s.yaml get secret litellm-keys -n litellm -o json 2>/dev/null`, k3sVmid)
+		if ok, out := e.RunBin(e.Bins.Self, e.ExecArgs(cmd, 30)); ok && strings.TrimSpace(out) != "" {
+			var sec struct {
+				Data map[string]string `json:"data"`
+			}
+			if json.Unmarshal([]byte(out), &sec) == nil {
+				if raw, err := base64.StdEncoding.DecodeString(sec.Data["salt-key"]); err == nil {
+					if salt := strings.TrimSpace(string(raw)); salt != "" {
+						return salt
+					}
+				}
+			}
+			if masterKey != "" {
+				return masterKey
 			}
 		}
-	}
-	if masterKey != "" {
-		return masterKey
 	}
 	return stages.GenSecretHex()
 }
