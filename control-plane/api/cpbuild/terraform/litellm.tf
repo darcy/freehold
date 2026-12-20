@@ -1,6 +1,7 @@
 # litellm.tf — the litellm model-gateway proxy, declared as kubernetes_manifest
 # (server-side apply) resources for the same reason as postgres.tf (the local-path
-# PVC deadlock). The gateway master key arrives as TF_VAR_litellm_master_key
+# PVC deadlock). The gateway master key and its permanent at-rest encryption
+# salt arrive as TF_VAR_litellm_master_key / TF_VAR_litellm_salt_key
 # (runner-injected env, never argv/tfvars). Model REGISTRATION is not here —
 # stageLitellmAliases registers the alias set on the gateway straight from the
 # CP's litellm store (provider choice + key), so no provider key ever rides
@@ -37,12 +38,18 @@ resource "kubernetes_manifest" "litellm_config" {
 
 resource "kubernetes_manifest" "litellm_secret" {
   depends_on = [kubernetes_manifest.litellm_namespace]
+  field_manager {
+    force_conflicts = true
+  }
   manifest = {
     apiVersion = "v1"
     kind       = "Secret"
     metadata   = { name = "litellm-keys", namespace = "litellm" }
     type       = "Opaque"
-    data       = { "master-key" = base64encode(var.litellm_master_key) }
+    data = {
+      "master-key" = base64encode(var.litellm_master_key)
+      "salt-key"   = base64encode(var.litellm_salt_key)
+    }
   }
 }
 
@@ -81,6 +88,7 @@ resource "kubernetes_manifest" "litellm_deploy" {
               { name = "DATABASE_URL", value = "postgresql://llmproxy:$(POSTGRES_PASSWORD)@postgres.litellm:5432/litellm" },
               { name = "STORE_MODEL_IN_DB", value = "True" },
               { name = "LITELLM_MASTER_KEY", valueFrom = { secretKeyRef = { name = "litellm-keys", key = "master-key" } } },
+              { name = "LITELLM_SALT_KEY", valueFrom = { secretKeyRef = { name = "litellm-keys", key = "salt-key" } } },
               { name = "LITELLM_LOGCONFIG", value = "debug-requests" },
               { name = "LITELLM_LOG", value = "DEBUG" },
             ]

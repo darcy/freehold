@@ -178,6 +178,43 @@ func TestStageLitellmAliases(t *testing.T) {
 	}
 }
 
+// TestLitellmStoreSaltLegacyAndExisting pins the permanent at-rest salt: a
+// legacy store without one materializes the master key (what it encrypted
+// with before LITELLM_SALT_KEY) and persists it; a recorded salt is kept.
+func TestLitellmStoreSaltLegacyAndExisting(t *testing.T) {
+	root := t.TempDir()
+	stateDir := filepath.Join(root, "agent-tools")
+	litellmFixture(t, stateDir, "master-key", "provider-key", "openai", "gpt-4o")
+	spec := &Spec{StateDir: stateDir}
+
+	_, _, env, err := spec.litellmStoreEnvWithSalt()
+	if err != nil {
+		t.Fatalf("legacy salt: %v", err)
+	}
+	if env["salt"] != "master-key" {
+		t.Fatalf("legacy salt = %q, want the master key", env["salt"])
+	}
+	path, secret, stored, err := spec.litellmStoreEnv()
+	if err != nil {
+		t.Fatalf("reopen store: %v", err)
+	}
+	if stored["salt"] != "master-key" {
+		t.Fatalf("legacy salt not persisted: %q", stored["salt"])
+	}
+
+	stored["salt"] = "dedicated-salt"
+	if err := spec.saveLitellmStoreEnv(path, secret, stored); err != nil {
+		t.Fatal(err)
+	}
+	_, _, env, err = spec.litellmStoreEnvWithSalt()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env["salt"] != "dedicated-salt" {
+		t.Fatalf("an existing salt was overwritten: %q", env["salt"])
+	}
+}
+
 // TestParseLitellmModelsBothShapes: /model/info returns a bare list on older
 // litellm and {"data": [...]} on newer ones (the main-stable tag floats) —
 // both decode, and neither-neither is an error.
